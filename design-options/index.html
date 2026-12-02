@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kraeon — design directions</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Inter',system-ui,sans-serif;background:#F4F4F2;color:#1B1D1F;padding:48px 40px;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1180px;margin:0 auto}
+h1{font-size:26px;font-weight:700;letter-spacing:-.02em}
+.sub{color:#5A5B5F;font-size:14px;margin-top:6px;max-width:640px;line-height:1.55}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:24px;margin-top:32px}
+.card{background:#fff;border:1px solid #E2E2DE;border-radius:14px;overflow:hidden;display:flex;flex-direction:column;transition:box-shadow .15s ease,border-color .15s ease}
+.card:hover{border-color:#C9C9C4;box-shadow:0 4px 18px rgba(20,24,30,.08)}
+.shot{display:block;aspect-ratio:16/10;overflow:hidden;background:#eee}
+.shot img{width:100%;height:100%;object-fit:cover;object-position:top left;display:block}
+.body{padding:16px 18px 18px;display:flex;flex-direction:column;gap:6px;flex:1}
+.name{font-size:16px;font-weight:700;letter-spacing:-.01em}
+.idea{font-size:13px;color:#5A5B5F;line-height:1.5;flex:1}
+.links{display:flex;gap:14px;margin-top:6px}
+.links a{font-size:12.5px;font-weight:600;color:#2346B8;text-decoration:none}
+.links a:hover{text-decoration:underline}
+.letter{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:#1B1D1F;color:#F5F6F3;font-size:11px;font-weight:700;margin-right:8px;vertical-align:-4px}
+.note{margin-top:28px;font-size:12px;color:#8B8C90}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Kraeon — visual directions</h1>
+  <p class="sub">Four standalone mockups of the app shell (library + editor screens, light + dark). Nothing here touches the real app — these are previews only. Each page has a Light/Dark toggle and switches screens from the Guides nav or any guide row.</p>
+  <div class="grid">
+    <a class="card" href="a-stationery.html">
+      <span class="shot"><img src="shots/a-stationery-library-light.png" alt="Stationery direction — guides library, light"></span>
+      <span class="body">
+        <span class="name"><span class="letter">A</span>Stationery</span>
+        <span class="idea">Japanese notebook language: cool paper, ink stamps, colored index tabs on nav and steps, dot-grid canvas, quiet compact density.</span>
+        <span class="links"><a href="a-stationery.html">Open</a><a href="a-stationery.html?theme=dark">Dark</a><a href="a-stationery.html?screen=editor">Editor</a></span>
+      </span>
+    </a>
+    <a class="card" href="b-assembly.html">
+      <span class="shot"><img src="shots/b-assembly-library-light.png" alt="Assembly direction — guides library, light"></span>
+      <span class="body">
+        <span class="name"><span class="letter">B</span>Assembly</span>
+        <span class="idea">Flat-pack instruction booklet: white ground, 1.5px black rules, safety-yellow accent, oversized step numerals, airy spacing.</span>
+        <span class="links"><a href="b-assembly.html">Open</a><a href="b-assembly.html?theme=dark">Dark</a><a href="b-assembly.html?screen=editor">Editor</a></span>
+      </span>
+    </a>
+    <a class="card" href="c-spectral.html">
+      <span class="shot"><img src="shots/c-spectral-library-dark.png" alt="Spectral direction — guides library, dark"></span>
+      <span class="body">
+        <span class="name"><span class="letter">C</span>Spectral</span>
+        <span class="idea">Spectrogram plate: charcoal ground with faint vertical banding, bone text, color only in 1px state lines — the step rail splits for branches.</span>
+        <span class="links"><a href="c-spectral.html">Open</a><a href="c-spectral.html?theme=light">Light</a><a href="c-spectral.html?screen=editor">Editor</a></span>
+      </span>
+    </a>
+    <a class="card" href="d-standard.html">
+      <span class="shot"><img src="shots/d-standard-library-light.png" alt="Standard direction — guides library, light"></span>
+      <span class="body">
+        <span class="name"><span class="letter">D</span>Standard</span>
+        <span class="idea">Category standard done well: Inter, neutral SaaS surfaces, indigo accent, tinted status pills, comfortable density — Linear/Notion level.</span>
+        <span class="links"><a href="d-standard.html">Open</a><a href="d-standard.html?theme=dark">Dark</a><a href="d-standard.html?screen=editor">Editor</a></span>
+      </span>
+    </a>
+  </div>
+  <p class="note">Screenshots in <code>shots/</code> — 1440×900 per screen/theme plus a 1280×800 check per direction.</p>
+</div>
+</body>
+</html>

@@ -1,0 +1,160 @@
+{
+  "name": "kraeon",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kraeon - free, fully local how-to guide creator",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run typecheck && electron-vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.ext.json",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "build:extension": "node scripts/build-extension.mjs",
+    "dist": "npm run notices && npm run build && npm run build:extension && electron-builder",
+    "dist:win": "npm run notices && npm run build && npm run build:extension && electron-builder --win",
+    "notices": "node scripts/gen-notices.mjs"
+  },
+  "dependencies": {
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^8.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
+    "@fastify/cookie": "^11.0.2",
+    "@fastify/cors": "^10.0.1",
+    "@fastify/multipart": "^9.0.1",
+    "@fastify/static": "^8.0.3",
+    "@node-saml/node-saml": "^5.2.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tiptap/extension-highlight": "^2.10.3",
+    "@tiptap/extension-link": "^2.10.3",
+    "@tiptap/react": "^2.10.3",
+    "@tiptap/starter-kit": "^2.10.3",
+    "fastify": "^5.2.0",
+    "fflate": "^0.8.3",
+    "get-windows": "^10.0.0",
+    "gifenc": "^1.0.3",
+    "image-size": "^2.3.0",
+    "jose": "^6.2.19",
+    "konva": "^10.12.0",
+    "lucide-react": "^0.468.0",
+    "mp4-muxer": "^5.2.2",
+    "nanoid": "^5.0.9",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-konva": "^18.2.16",
+    "react-router-dom": "^6.28.0",
+    "selfsigned": "^5.5.0",
+    "tesseract.js": "^7.0.0",
+    "uiohook-napi": "^1.5.5"
+  },
+  "devDependencies": {
+    "@fontsource-variable/archivo": "^5.1.0",
+    "@fontsource-variable/hanken-grotesk": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.1.1",
+    "@fontsource/zen-kaku-gothic-new": "^5.3.1",
+    "@types/chrome": "^0.3.9",
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@typescript-eslint/eslint-plugin": "^8.18.0",
+    "@typescript-eslint/parser": "^8.18.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^35.1.5",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^2.3.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^9.17.0",
+    "eslint-plugin-react": "^7.37.2",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "playwright": "^1.65.1",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.2",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  },
+  "allowScripts": {
+    "electron@35.7.5": true,
+    "esbuild@0.21.5": true,
+    "esbuild@0.28.2": true,
+    "uiohook-napi@1.5.5": true,
+    "get-windows@10.0.0": true
+  },
+  "license": "AGPL-3.0-or-later",
+  "build": {
+    "appId": "app.kraeon.desktop",
+    "productName": "Kraeon",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**",
+      "build/icon.ico",
+      "build/icon-*.png",
+      "!**/*.map"
+    ],
+    "asarUnpack": [
+      "**/node_modules/uiohook-napi/**",
+      "**/node_modules/get-windows/**"
+    ],
+    "extraResources": [
+      {
+        "from": "extension/dist",
+        "to": "extension"
+      },
+      {
+        "from": "src/renderer/public/tess",
+        "to": "tess"
+      },
+      {
+        "from": "LICENSE",
+        "to": "legal/LICENSE"
+      },
+      {
+        "from": "TRADEMARKS.md",
+        "to": "legal/TRADEMARKS.md"
+      },
+      {
+        "from": "THIRD_PARTY_NOTICES.txt",
+        "to": "legal/THIRD_PARTY_NOTICES.txt"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Kraeon",
+      "include": "build/installer.nsh",
+      "deleteAppDataOnUninstall": false,
+      "license": "LICENSE"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        "dmg"
+      ],
+      "icon": "build/icon-512.png"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "build/icon-512.png",
+      "category": "Utility"
+    },
+    "copyright": "Copyright (C) 2026 Wolfloop Technology"
+  },
+  "author": "Wolfloop Technology"
+}
