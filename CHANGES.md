@@ -1,5 +1,15 @@
 # Changes
 
+## 2026-12-04 11:40 - Claude Code
+- Files: src/main/capture/{index,uiTarget}.ts, src/main/server/routes/capture.ts, src/shared/{targetRect,highlight,exportHtml}.ts, src/renderer/src/components/{ClickHighlight,StepImage}.tsx, src/renderer/src/lib/{compose,exports}.ts, src/renderer/src/styles/app.css, tests/{clickHighlight,export}.test.ts
+- What: Fixed desktop click capture on scaled displays: uiohook reports physical px (verified live), code treated them as DIP so clicks/outline/zoom landed 1.5x off; now converted via screenToDipPoint. UIA drills past XAML-island hosts (Win11 apps returned a full-width Pane), query starts at mousedown (900ms timeout), Window/Pane names ignored; targets capped at control size (<=12% area). HTML/PDF/share exports now show only the zoom crop (overlay was in crop space over the full image). Mouse pointer drawn at the click point on every surface. Screenshots grabbed at physical resolution. HUD clicks and Esc/arrow/modifier keys no longer create steps. Keyboard steps no longer store a 0-byte image (it blocked all exports: "source image cannot be decoded"). PDF no longer prints "/*FONT_FACE*/". Verified with a live run using real OS clicks on Notepad + PDF/HTML/screenshot exports.
+- Why: user test showed exports unzoomed, highlight misplaced, no cursor.
+
+## 2026-12-04 10:22 - Claude Code
+- Files: release/Kraeon Setup 0.1.0.exe (rebuilt, not tracked)
+- What: Committed all pending work (47fb600) and rebuilt the Windows installer (~160 MB, unsigned).
+- Why: user asked to commit and rebuild the installer.
+
 ## 2026-12-04 09:55 - Claude Code
 - Files: src/main/capture/{uiTarget,index}.ts, src/shared/stepText.ts, tests/{clickHighlight,stepText}.test.ts
 - What: Desktop click steps are now titled from the clicked element (UIA Name + ControlType, e.g. `Click button "Save"`), falling back to `Click in "<window>"`. Helper adopts a named parent control for text/icon hits, never borrows Window/Pane names, skips password fields, emits JSON via ConvertTo-Json. Fixed `//` (not a PowerShell comment) in the helper script. Reviewed Devin's red outline + auto-zoom: already in place.

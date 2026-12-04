@@ -1,4 +1,9 @@
-import type { HighlightRect, HighlightBadge } from '../../../shared/highlight';
+import {
+  CURSOR_BOX,
+  CURSOR_PATH,
+  type HighlightRect,
+  type HighlightBadge,
+} from '../../../shared/highlight';
 import { StepCallout } from './StepCallout';
 
 // Red target outline + step-number badge, drawn from click_json data (never
@@ -9,11 +14,14 @@ export function ClickHighlight({
   badge,
   number,
   sub = '-',
+  point,
 }: {
   rect: HighlightRect;
   badge: HighlightBadge;
   number: number | string;
   sub?: string;
+  /** click point as fractions of the displayed area — draws a mouse pointer there */
+  point?: { x: number; y: number } | null;
 }) {
   const box = {
     left: `${rect.x * 100}%`,
@@ -43,6 +51,18 @@ export function ClickHighlight({
       <span className="shot-callout click-badge" style={badgeStyle}>
         <StepCallout number={number} sub={sub} />
       </span>
+      {point && (
+        // screen grabs never contain the real cursor; draw one with its tip
+        // on the exact click point so readers see where to click
+        <svg
+          className="click-cursor"
+          viewBox={`-1 -1 ${CURSOR_BOX.w + 2} ${CURSOR_BOX.h + 2}`}
+          style={{ left: `${point.x * 100}%`, top: `${point.y * 100}%` }}
+          aria-hidden
+        >
+          <path d={CURSOR_PATH} />
+        </svg>
+      )}
     </>
   );
 }

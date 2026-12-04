@@ -61,7 +61,13 @@ export function StepImage({
     <ClickMarker click={click} number={number} sub={sub} pos={zoomed && dims ? markerPos(click, dims.w, dims.h, cropPx) : undefined} />
   ) : null;
   const highlight = hl && hlBadge ? (
-    <ClickHighlight rect={hl} badge={hlBadge} number={number} sub={sub} />
+    <ClickHighlight
+      rect={hl}
+      badge={hlBadge}
+      number={number}
+      sub={sub}
+      point={click && dims ? markerPos(click, dims.w, dims.h, cropPx) : null}
+    />
   ) : null;
 
   return (

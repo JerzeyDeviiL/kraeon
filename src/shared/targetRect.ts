@@ -32,7 +32,9 @@ export function fallbackTargetRect(
 /**
  * Accept a candidate target rect only if it plausibly describes the clicked
  * element: contains the click point, is at least 4px in both dimensions, and
- * covers at most 35% of the viewport (larger = pane/container, not a target).
+ * is control-sized: at most 12% of the viewport area, 60% of its width and
+ * 50% of its height. Bigger answers are panes/groups/text blocks — framing
+ * the zoom on them "zooms into the app" instead of onto what was clicked.
  */
 export function plausibleTargetRect(
   rect: ViewportRect,
@@ -44,7 +46,10 @@ export function plausibleTargetRect(
   if (rect.w < 4 || rect.h < 4) return null;
   if (rect.x > clickX || rect.y > clickY) return null;
   if (rect.x + rect.w < clickX || rect.y + rect.h < clickY) return null;
-  if (vw > 0 && vh > 0 && (rect.w * rect.h) / (vw * vh) > 0.35) return null;
+  if (vw > 0 && vh > 0) {
+    if ((rect.w * rect.h) / (vw * vh) > 0.12) return null;
+    if (rect.w > vw * 0.6 || rect.h > vh * 0.5) return null;
+  }
   return rect;
 }
 

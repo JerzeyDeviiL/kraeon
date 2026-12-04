@@ -78,7 +78,11 @@ describe('targetRect helpers', () => {
     const vw = 1920, vh = 1080;
     expect(plausibleTargetRect({ x: 100, y: 100, w: 50, h: 20 }, 200, 200, vw, vh)).toBeNull(); // no contain
     expect(plausibleTargetRect({ x: 900, y: 520, w: 2, h: 40 }, 960, 540, vw, vh)).toBeNull(); // <4px
-    expect(plausibleTargetRect({ x: 0, y: 0, w: 1920, h: 1080 }, 960, 540, vw, vh)).toBeNull(); // >35%
+    expect(plausibleTargetRect({ x: 0, y: 0, w: 1920, h: 1080 }, 960, 540, vw, vh)).toBeNull(); // whole screen
+    // panes/text blocks: too much area, too wide, or too tall
+    expect(plausibleTargetRect({ x: 500, y: 250, w: 1000, h: 300 }, 960, 540, vw, vh)).toBeNull();
+    expect(plausibleTargetRect({ x: 0, y: 520, w: 1300, h: 40 }, 960, 540, vw, vh)).toBeNull();
+    expect(plausibleTargetRect({ x: 940, y: 0, w: 60, h: 700 }, 960, 540, vw, vh)).toBeNull();
     expect(plausibleTargetRect({ x: 900, y: 520, w: 120, h: 40 }, 960, 540, vw, vh)).not.toBeNull();
   });
 });
@@ -112,14 +116,14 @@ describe('uiTarget output parsing', () => {
 
 // ---- capture route: rect -> click_json rx/ry/rectSource --------------------
 
-function stepPayload(sessionId: string, event: object) {
+function stepPayload(sessionId: string, event: object, png: Buffer = PNG) {
   const boundary = '----hltest';
   const payload = Buffer.concat([
     Buffer.from(
       `--${boundary}\r\nContent-Disposition: form-data; name="event"\r\n\r\n${JSON.stringify(event)}\r\n` +
         `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="s.png"\r\nContent-Type: image/png\r\n\r\n`,
     ),
-    PNG,
+    png,
     Buffer.from(`\r\n--${boundary}--\r\n`),
   ]);
   return { boundary, payload };
@@ -144,8 +148,14 @@ async function setupWithSession(app: FastifyInstance, token: string) {
   return { cap, session: res.json().session as CaptureSession };
 }
 
-async function postStep(app: FastifyInstance, cap: string, sessionId: string, event: object): Promise<Step> {
-  const sp = stepPayload(sessionId, event);
+async function postStep(
+  app: FastifyInstance,
+  cap: string,
+  sessionId: string,
+  event: object,
+  png?: Buffer,
+): Promise<Step> {
+  const sp = stepPayload(sessionId, event, png);
   const res = await app.inject({
     method: 'POST',
     url: `/api/capture/sessions/${sessionId}/steps`,
@@ -180,6 +190,20 @@ describe('capture route stores target rect', () => {
     expect(zoom.x + zoom.w).toBeGreaterThanOrEqual(240);
     expect(zoom.y).toBeLessThanOrEqual(135);
     expect(zoom.y + zoom.h).toBeGreaterThanOrEqual(135);
+  });
+
+  it('keyboard step with an empty upload stores no image (export is not blocked)', async () => {
+    const { app } = await makeApp();
+    const token = await doSetup(app);
+    const { cap, session } = await setupWithSession(app, token);
+    const step = await postStep(
+      app, cap, session.id,
+      { type: 'input', x: 0, y: 0, vw: 1920, vh: 1080, dpr: 1, windowTitle: 'Notepad', ts: new Date().toISOString() },
+      Buffer.alloc(0),
+    );
+    expect(step.image_id).toBeNull();
+    expect(step.pii_status).toBe('clean');
+    expect(step.zoom_json).toBeNull();
   });
 
   it('extension-style event (element rect, no rectSource) -> element', async () => {

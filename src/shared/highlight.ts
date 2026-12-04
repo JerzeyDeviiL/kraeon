@@ -68,3 +68,13 @@ export function highlightBadge(rect: HighlightRect): HighlightBadge {
   }
   return { x: rect.x, y: rect.y, corner: 'tl' };
 }
+
+/**
+ * Mouse-pointer glyph drawn at the click point (screen captures never include
+ * the real cursor). Classic arrow, tip at (0,0), in a 12x19 unit box — every
+ * renderer scales it to CURSOR_HEIGHT_FRAC of the displayed height.
+ */
+export const CURSOR_PATH = 'M0,0 L0,16 L4.2,12.3 L7,18.6 L9.6,17.5 L6.9,11.3 L12,11.3 Z';
+export const CURSOR_BOX = { w: 12, h: 19 };
+/** cursor height as a fraction of the displayed image height (min px applied by callers) */
+export const CURSOR_HEIGHT_FRAC = 0.045;

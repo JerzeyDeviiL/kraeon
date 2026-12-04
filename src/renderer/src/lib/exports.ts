@@ -130,11 +130,13 @@ export async function runExport(
   if (kind === 'pdf') {
     prog('Rendering…');
     const dims = await imageDims(data.steps);
-    const html = renderGuideHtml(data, {
+    // withFont also replaces the /*FONT_FACE*/ placeholder, which otherwise
+    // printed as literal text at the top of every PDF
+    const html = withFont(renderGuideHtml(data, {
       mode: 'print',
       imageSrc: (s: Step) => (s.image_id ? imageUrl(s.image_id, 'flattened') : null),
       imgDims: (s: Step) => dims.get(s.id) ?? null,
-    } as Parameters<typeof renderGuideHtml>[1]);
+    } as Parameters<typeof renderGuideHtml>[1]), archivoWoff2.split('base64,')[1] ?? '');
     if (window.kraeon?.exportPdf) {
       const r = await window.kraeon.exportPdf(html, `${fileBase}.pdf`, opts.pdfPageSize ?? 'A4');
       return { ok: !!r.ok, message: r.ok ? `Saved ${r.path}` : 'Cancelled' };

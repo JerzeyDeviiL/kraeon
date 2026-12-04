@@ -91,6 +91,27 @@ describe('exportHtml', () => {
     expect(md).toContain('_End of guide on this path._');
   });
 
+  it('zoomed step: export shows only the crop, outline + cursor in crop space', () => {
+    // 1600x1000 image, crop 400x250 at (600,300); target 80x30 at viewport (700,360)
+    const step = mkStep({
+      id: 'z1',
+      image_id: 'img',
+      zoom_json: JSON.stringify({ x: 600, y: 300, w: 400, h: 250 }),
+      click_json: JSON.stringify({ x: 740, y: 375, w: 80, h: 30, rx: 700, ry: 360, vw: 1600, vh: 1000, dpr: 1 }),
+    });
+    const html = renderGuideHtml(
+      { ...data, steps: [step] },
+      { mode: 'web', imageSrc: () => '/img/z1', imgDims: () => ({ w: 1600, h: 1000 }) } as never,
+    );
+    expect(html).toContain('class="shot-crop" style="aspect-ratio:400 / 250"');
+    expect(html).toContain('width:400%;left:-150%;top:-120%');
+    expect(html).toContain('viewBox="0 0 400 250"');
+    // outline at crop-space (100,60) minus 4px pad
+    expect(html).toContain('<rect x="96" y="56" width="88" height="38"');
+    // cursor tip on the click point in crop space (140,75)
+    expect(html).toMatch(/class="click-cursor" transform="translate\(140 75\)/);
+  });
+
   it('slug/naming', () => {
     expect(slugify('Click "Save & Continue!"')).toBe('click-save-continue');
     expect(slugify('!!!')).toBe('step');

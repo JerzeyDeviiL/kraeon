@@ -23,7 +23,9 @@ export interface UiTarget extends PhysRect {
 
 const MAX_NAME = 120;
 
-const TIMEOUT_MS = 300;
+// generous: the clicked app is often busy handling the press; the screenshot
+// grab (~200-400ms at physical resolution) runs in parallel anyway
+const TIMEOUT_MS = 900;
 
 // Reads "seq x y" lines, writes "seq {json}" (x/y/w/h in physical screen px,
 // plus the element's accessible name and ControlType when known) or "seq {}".
@@ -39,6 +41,26 @@ $auto = [System.Windows.Automation.AutomationElement]
 $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
 $interactive = @('Button','Hyperlink','MenuItem','TabItem','CheckBox','RadioButton','ListItem','SplitButton','ComboBox','TreeItem','Edit')
 function ShortType($ct) { if ($null -eq $ct) { return '' }; return ($ct.ProgrammaticName -replace '^ControlType\\.', '') }
+# FromPoint stops at hosts it can't see into (XAML islands in Win11 Notepad,
+# Explorer, Settings return a full-width Pane), so drill down through the
+# children that contain the point to reach the deepest element there.
+function Drill($el, $pt) {
+  for ($d = 0; $d -lt 15; $d++) {
+    $found = $null; $best = [double]::MaxValue
+    $ch = $walker.GetFirstChild($el); $n = 0
+    while ($null -ne $ch -and $n -lt 300) {
+      $r = $ch.Current.BoundingRectangle
+      if (-not $r.IsEmpty -and $r.Contains($pt)) {
+        $area = $r.Width * $r.Height
+        if ($area -lt $best) { $found = $ch; $best = $area }
+      }
+      $ch = $walker.GetNextSibling($ch); $n++
+    }
+    if ($null -eq $found) { break }
+    $el = $found
+  }
+  return $el
+}
 $in = [Console]::In
 $out = [Console]::Out
 while ($true) {
@@ -51,6 +73,7 @@ while ($true) {
   try {
     $pt = New-Object System.Windows.Point($x, $y)
     $el = $auto::FromPoint($pt)
+    if ($null -ne $el) { $el = Drill $el $pt }
     if ($null -ne $el) {
       $c = $el.Current
       $r = $c.BoundingRectangle

@@ -54,7 +54,11 @@ async function activeWindowTitle(): Promise<{ title: string; app: string } | nul
 
 async function grabDisplay(display: Electron.Display): Promise<Buffer | null> {
   try {
-    const { width, height } = display.size;
+    // physical resolution so the zoomed view stays sharp (a DIP-sized grab on
+    // a 150% display is upscaled 4-5x by the auto-zoom and looks blurry);
+    // all click math is fraction-based, so image size is free to differ.
+    const width = Math.round(display.size.width * display.scaleFactor);
+    const height = Math.round(display.size.height * display.scaleFactor);
     const sources = await desktopCapturer.getSources({
       types: ['screen'],
       thumbnailSize: { width, height },
@@ -132,8 +136,9 @@ async function postStep(cap: ActiveCapture, event: CaptureEvent, png: Buffer | n
 }
 
 function insideOwnWindow(x: number, y: number): boolean {
+  // includes the HUD: clicking Pause/Finish must not become a guide step
   for (const w of BrowserWindow.getAllWindows()) {
-    if (w === active?.hud) continue;
+    if (w.isDestroyed() || !w.isVisible() || w.isMinimized()) continue;
     const b = w.getBounds();
     if (x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height) return true;
   }
@@ -143,6 +148,11 @@ function insideOwnWindow(x: number, y: number): boolean {
 // ---------- hook handlers ----------
 
 let clickInFlight = false;
+
+/** uiohook point (physical px on Windows) -> Electron DIP screen point. */
+function hookPointToDip(p: { x: number; y: number }): { x: number; y: number } {
+  return process.platform === 'win32' ? screen.screenToDipPoint(p) : p;
+}
 
 // UIA ControlType -> the role words stepTitle understands
 const UIA_ROLES: Record<string, string> = {
@@ -161,23 +171,35 @@ function uiaRole(type: string | undefined): string | undefined {
   return type ? UIA_ROLES[type] : undefined;
 }
 
+// a Window/Pane name is just the window title (or "Chrome Legacy Window") —
+// stepTitle already falls back to `Click in "<window>"` for those
+const UNNAMED_TYPES = new Set(['Window', 'Pane']);
+
+function uiaLabel(uia: { name?: string; type?: string } | null): string {
+  if (!uia?.name || (uia.type && UNNAMED_TYPES.has(uia.type))) return '';
+  return uia.name;
+}
+
 async function onMouseDown(e: { x: number; y: number; button: unknown }): Promise<void> {
   if (!active || active.paused || clickInFlight || Number(e.button) !== 1) return;
-  if (insideOwnWindow(e.x, e.y)) return;
+  // uiohook reports PHYSICAL screen px on Windows (verified: a click at DIP
+  // 400,400 on a 150% display arrives as 600,600); Electron windows, displays
+  // and viewport math are DIP. Treating raw hook coords as DIP put every
+  // click/outline/zoom 1.5x too far right/down on scaled displays.
+  const phys = { x: e.x, y: e.y };
+  const pt = hookPointToDip(phys);
+  if (insideOwnWindow(pt.x, pt.y)) return;
   clickInFlight = true;
+  // ask UIA right away: the clicked app gets busy reacting to the press
+  // (opening a menu, navigating) and answers slower the longer we wait
+  const uiaQuery = targetRectAt(phys.x, phys.y);
   try {
     await flushTyping();
-    const display = screen.getDisplayNearestPoint({ x: e.x, y: e.y });
+    const display = screen.getDisplayNearestPoint(pt);
     const win = await activeWindowTitle();
-    // UIA lookup runs in parallel with the screenshot grab; it answers in
-    // physical screen px while uiohook/Electron work in DIP.
-    const phys = screen.dipToScreenPoint({ x: e.x, y: e.y });
-    const [png, uia] = await Promise.all([
-      grabDisplay(display),
-      targetRectAt(phys.x, phys.y),
-    ]);
-    const vx = e.x - display.bounds.x;
-    const vy = e.y - display.bounds.y;
+    const [png, uia] = await Promise.all([grabDisplay(display), uiaQuery]);
+    const vx = pt.x - display.bounds.x;
+    const vy = pt.y - display.bounds.y;
     const vw = display.size.width;
     const vh = display.size.height;
     // physical rect -> viewport DIP rect (per-corner conversion handles
@@ -208,7 +230,7 @@ async function onMouseDown(e: { x: number; y: number; button: unknown }): Promis
       appName: win?.app,
       // element name from UIA (kept even if its rect failed the plausibility
       // check) so the step title says what was clicked, not just the window
-      label: uia?.name ?? '',
+      label: uiaLabel(uia),
       role: uiaRole(uia?.type),
       ts: new Date().toISOString(),
     };
@@ -231,8 +253,14 @@ function keyName(keycode: number): string {
   return '';
 }
 
+// keys that mean "typing happened" even though keyName() has no text for them
+const EDIT_KEYS = new Set(['Backspace', 'Delete', 'Enter', 'Tab']);
+
 function onKeyDown(e: { keycode: number }): void {
   if (!active || active.paused) return;
+  // Esc, arrows, modifiers, F-keys etc. are not typing — no "Type text" step
+  const name = KEY_NAME_BY_CODE.get(e.keycode) ?? '';
+  if (!keyName(e.keycode) && !EDIT_KEYS.has(name)) return;
   const cap = active;
   const includeText = currentDb
     ? getSetting(currentDb, 'capture.desktopIncludeText') === '1'

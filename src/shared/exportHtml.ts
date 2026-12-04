@@ -6,7 +6,7 @@
 import type { Guide, Step, StepBranch, ClickData } from './types';
 import type { Annotation, CropRect } from './annotations';
 import type { ZoomCrop } from './zoom';
-import { highlightRect, highlightBadge } from './highlight.js';
+import { highlightRect, highlightBadge, CURSOR_PATH, CURSOR_BOX, CURSOR_HEIGHT_FRAC } from './highlight.js';
 
 export interface ExportData {
   guide: Guide;
@@ -242,6 +242,11 @@ export function stepOverlaySvg(step: Step, imgW: number, imgH: number, badge?: s
       const bcy = byp + dir * (pad + rb + 3);
       parts.push(`<rect x="${bcx - rb}" y="${bcy - rb}" width="${rb * 2}" height="${rb * 2}" rx="${rb * 0.35}" fill="#1E2A36" stroke="#fff" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`);
       parts.push(`<text x="${bcx}" y="${bcy + rb * 0.36}" text-anchor="middle" font-family="Archivo,system-ui,sans-serif" font-weight="700" font-size="${rb * 1.15}" fill="#fff">${esc(badge ?? '')}</text>`);
+      // mouse pointer with its tip on the click point (captures have no cursor)
+      const px0 = (click.x / click.vw) * imgW - crop.x;
+      const py0 = (click.y / click.vh) * imgH - crop.y;
+      const cs = Math.max(14, crop.h * CURSOR_HEIGHT_FRAC) / CURSOR_BOX.h;
+      parts.push(`<path class="click-cursor" transform="translate(${px0} ${py0}) scale(${cs})" d="${CURSOR_PATH}" fill="#111" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/>`);
     } else {
       // click point in image px → crop space
       const cx = (click.x / click.vw) * imgW - crop.x;
@@ -287,7 +292,16 @@ export function renderGuideHtml(data: ExportData, opts: RenderOpts): string {
     if (src) {
       const dims = imgDims?.(s) ?? null;
       const overlay = dims ? stepOverlaySvg(s, dims.w, dims.h, it.number ?? '') : '';
-      imgBlock = `<div class="shot"><img src="${esc(src)}" alt="${esc(s.title)}"/>${overlay}</div>`;
+      const crop = dims ? stepCrop(s, dims.w, dims.h) : null;
+      if (dims && crop && crop.w > 0 && crop.h > 0) {
+        // zoom/crop: show only the crop region (oversized img shifted inside an
+        // overflow-hidden box of the crop's aspect) — the overlay SVG is in crop
+        // space, so the full image here would misplace the outline
+        const imgStyle = `width:${(dims.w / crop.w) * 100}%;left:${(-crop.x / crop.w) * 100}%;top:${(-crop.y / crop.h) * 100}%`;
+        imgBlock = `<div class="shot"><div class="shot-crop" style="aspect-ratio:${crop.w} / ${crop.h}"><img src="${esc(src)}" alt="${esc(s.title)}" style="${imgStyle}"/>${overlay}</div></div>`;
+      } else {
+        imgBlock = `<div class="shot"><img src="${esc(src)}" alt="${esc(s.title)}"/>${overlay}</div>`;
+      }
     }
     if (s.kind === 'heading') {
       blocks.push(`<section class="read-step"><span class="step-callout"><span>${esc(it.number ?? '')}</span><span class="divider"></span><span class="sub">${esc(sub)}</span></span><div class="rbody"><h2>${esc(s.title)}</h2><div class="body">${sanitizeHtml(s.body_html)}</div></div></section>`);
@@ -338,6 +352,8 @@ export function renderGuideHtml(data: ExportData, opts: RenderOpts): string {
 .shot{position:relative;margin:12px 0 0;max-width:100%;border:1px solid var(--rail)}
 .shot img{display:block;max-width:100%;height:auto}
 .step-overlay{position:absolute;inset:0;width:100%;height:100%}
+.shot-crop{position:relative;overflow:hidden;width:100%}
+.shot-crop img{position:absolute;max-width:none;height:auto}
 .kind-tag{display:inline-block;margin:2px 0 4px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:2px 8px;border:1px solid currentColor}
 .kind-tip{color:var(--cobalt)}.kind-alert{color:var(--red)}.kind-decision{color:var(--amber)}
 .branch-head{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--cobalt);border-bottom:1px dashed var(--cobalt);padding:14px 0 4px 44px;margin:0}

@@ -202,12 +202,18 @@ export function captureRoutes(app: FastifyInstance): void {
     } catch {
       /* dims unknown */
     }
-    const img = createImage(db, { path: '', width: imgW, height: imgH });
-    const dir = join(app.dataDir, 'images');
-    await mkdir(dir, { recursive: true });
-    const rel = `images/${img.id}${ext === '.png' ? '.png' : ext}`;
-    await writeFile(join(app.dataDir, rel), buf);
-    db.prepare('UPDATE images SET path = ? WHERE id = ?').run(rel, img.id);
+    // keyboard steps upload an empty file: store no image for them. A 0-byte
+    // image would sit in the PII queue forever ("cannot be decoded") and block
+    // every export of the guide.
+    let img: { id: string } | null = null;
+    if (buf.length > 0) {
+      img = createImage(db, { path: '', width: imgW, height: imgH });
+      const dir = join(app.dataDir, 'images');
+      await mkdir(dir, { recursive: true });
+      const rel = `images/${img.id}${ext === '.png' ? '.png' : ext}`;
+      await writeFile(join(app.dataDir, rel), buf);
+      db.prepare('UPDATE images SET path = ? WHERE id = ?').run(rel, img.id);
+    }
 
     // insertion point: after the session's last step, else after the anchor,
     // else append at end
@@ -266,14 +272,14 @@ export function captureRoutes(app: FastifyInstance): void {
        WHERE id = ?`,
     ).run(
       s.id,
-      img.id,
+      img?.id ?? null,
       JSON.stringify(click),
       zoom ? JSON.stringify(zoom) : null,
       event.url ?? null,
       event.appName ?? event.windowTitle ?? null,
       event.selector ?? null,
       event.label ?? null,
-      getSetting(db, 'capture.autoBlurPii') !== '0' ? 'pending' : 'clean',
+      img && getSetting(db, 'capture.autoBlurPii') !== '0' ? 'pending' : 'clean',
       s.video_id ?? null,
       videoMs,
       s.guide_id,

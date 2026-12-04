@@ -4,7 +4,13 @@
 import type { Step, ClickData } from '../../../shared/types';
 import { imageUrl } from '../api/client';
 import { renderAnnotatedImage } from './annotate';
-import { highlightRect, highlightBadge } from '../../../shared/highlight';
+import {
+  highlightRect,
+  highlightBadge,
+  CURSOR_PATH,
+  CURSOR_BOX,
+  CURSOR_HEIGHT_FRAC,
+} from '../../../shared/highlight';
 
 export function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((res, rej) => {
@@ -92,6 +98,21 @@ export async function composeStepImage(
           ctx.font = `700 ${Math.round(rb * 1.15)}px Archivo, system-ui, sans-serif`;
           ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.fillText(numberLabel, bcx, bcy + rb * 0.36);
+          // mouse pointer, tip on the click point (captures have no cursor)
+          const cx = ((c.x / c.vw) * annotated.width - crop.x) * scale;
+          const cy = ((c.y / c.vh) * annotated.height - crop.y) * scale;
+          const cs = Math.max(14, out.height * CURSOR_HEIGHT_FRAC) / CURSOR_BOX.h;
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.scale(cs, cs);
+          const cursor = new Path2D(CURSOR_PATH);
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = 1.3;
+          ctx.strokeStyle = '#fff';
+          ctx.fillStyle = '#111';
+          ctx.fill(cursor);
+          ctx.stroke(cursor);
+          ctx.restore();
         } else {
           const cx = ((c.x / c.vw) * annotated.width - crop.x) * scale;
           const cy = ((c.y / c.vh) * annotated.height - crop.y) * scale;
