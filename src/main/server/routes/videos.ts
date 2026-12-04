@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import type { DB } from '../../db/index.js';
 import { memberRole } from '../../db/repo/workspaces.js';
-import { canWrite } from '../context.js';
+import { canWriteWorkspace } from '../perm.js';
 import { getCaptureSession } from '../../db/repo/capture.js';
 
 export interface VideoRow {
@@ -57,6 +57,9 @@ export function videoRoutes(app: FastifyInstance): void {
     if (v.workspace_id && !memberRole(db, v.workspace_id, req.user!.id)) {
       return reply.code(403).send({ error: 'Not a member.' });
     }
+    if (!v.workspace_id && req.authScope !== 'session') {
+      return reply.code(403).send({ error: 'Not found.' });
+    }
     return { video: v };
   });
 
@@ -69,7 +72,7 @@ export function videoRoutes(app: FastifyInstance): void {
       guideId?: string;
     };
     if (!body.workspaceId) return reply.code(400).send({ error: 'workspaceId required.' });
-    if (!canWrite(memberRole(db, body.workspaceId, req.user!.id))) {
+    if (!canWriteWorkspace(memberRole(db, body.workspaceId, req.user!.id))) {
       return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
     }
     const id = randomUUID();
@@ -99,7 +102,7 @@ export function videoRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const v = getVideo(db, id);
     if (!v) return reply.code(404).send({ error: 'Video not found.' });
-    if (v.workspace_id && !canWrite(memberRole(db, v.workspace_id, req.user!.id))) {
+    if (v.workspace_id && !canWriteWorkspace(memberRole(db, v.workspace_id, req.user!.id))) {
       return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
     }
     const buf = req.body as Buffer;
@@ -120,7 +123,7 @@ export function videoRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const v = getVideo(db, id);
     if (!v) return reply.code(404).send({ error: 'Video not found.' });
-    if (v.workspace_id && !canWrite(memberRole(db, v.workspace_id, req.user!.id))) {
+    if (v.workspace_id && !canWriteWorkspace(memberRole(db, v.workspace_id, req.user!.id))) {
       return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
     }
     const body = req.body as {
@@ -146,7 +149,7 @@ export function videoRoutes(app: FastifyInstance): void {
     if (!file) return reply.code(400).send({ error: 'No file uploaded.' });
     const ws = (file.fields.workspaceId as { value?: string } | undefined)?.value;
     if (!ws) return reply.code(400).send({ error: 'workspaceId required.' });
-    if (!canWrite(memberRole(db, ws, req.user!.id))) {
+    if (!canWriteWorkspace(memberRole(db, ws, req.user!.id))) {
       return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
     }
     const fname = file.filename ?? 'video.webm';
@@ -169,7 +172,7 @@ export function videoRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const v = getVideo(db, id);
     if (!v) return reply.code(404).send({ error: 'Video not found.' });
-    if (v.workspace_id && !canWrite(memberRole(db, v.workspace_id, req.user!.id))) {
+    if (v.workspace_id && !canWriteWorkspace(memberRole(db, v.workspace_id, req.user!.id))) {
       return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
     }
     const body = req.body as {
@@ -190,7 +193,7 @@ export function videoRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const v = getVideo(db, id);
     if (!v) return reply.code(404).send({ error: 'Video not found.' });
-    if (v.workspace_id && !canWrite(memberRole(db, v.workspace_id, req.user!.id))) {
+    if (v.workspace_id && !canWriteWorkspace(memberRole(db, v.workspace_id, req.user!.id))) {
       return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
     }
     db.prepare('DELETE FROM videos WHERE id = ?').run(id);
@@ -205,14 +208,13 @@ export function videoRoutes(app: FastifyInstance): void {
   // Authenticated streaming (cookie/Bearer/?token=) with range support.
   app.get('/api/videos/:id/file', async (req, reply) => {
     const { id } = req.params as { id: string };
-    const q = req.query as { token?: string };
     const v = getVideo(db, id);
     if (!v) return reply.code(404).send({ error: 'Video not found.' });
-    if (!req.user && q.token) {
-      // token auth handled by authenticate hook via ?token= on api routes
-    }
     if (v.workspace_id && !memberRole(db, v.workspace_id, req.user!.id)) {
       return reply.code(403).send({ error: 'Not a member.' });
+    }
+    if (!v.workspace_id && req.authScope !== 'session') {
+      return reply.code(403).send({ error: 'Not found.' });
     }
     const abs = join(app.dataDir, v.path);
     if (!existsSync(abs)) return reply.code(404).send({ error: 'File missing.' });
@@ -244,6 +246,9 @@ export function videoRoutes(app: FastifyInstance): void {
     if (!v || !v.thumbnail_path) return reply.code(404).send({ error: 'No thumbnail.' });
     if (v.workspace_id && !memberRole(db, v.workspace_id, req.user!.id)) {
       return reply.code(403).send({ error: 'Not a member.' });
+    }
+    if (!v.workspace_id && req.authScope !== 'session') {
+      return reply.code(403).send({ error: 'Not found.' });
     }
     const abs = join(app.dataDir, v.thumbnail_path);
     if (!existsSync(abs)) return reply.code(404).send({ error: 'No thumbnail.' });

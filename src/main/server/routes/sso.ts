@@ -6,10 +6,19 @@ import type { DB } from '../../db/index.js';
 import { ssoConfig, pkcePair, googleAuthUrl, googleExchangeCode, validateGoogleIdToken, ssoProvision, validateSamlResponse, createScimToken, samlLoginUrl } from '../../sso.js';
 import { audit } from '../../audit.js';
 import { getSetting } from '../../db/repo/settings.js';
+import { addMember, memberRole } from '../../db/repo/workspaces.js';
+import { isWorkspaceRole, requireOrgAdmin } from '../perm.js';
+import { setSessionCookie } from '../context.js';
 
 // Pending OIDC transactions (state → verifier+nonce). In-memory is fine —
 // a restart just restarts the login.
 const pending = new Map<string, { verifier: string; nonce: string; created: number }>();
+const PENDING_TTL_MS = 10 * 60_000;
+
+function prunePending(): void {
+  const cutoff = Date.now() - PENDING_TTL_MS;
+  for (const [k, v] of pending) if (v.created < cutoff) pending.delete(k);
+}
 
 export function registerSsoRoutes(app: FastifyInstance, db: DB): void {
   const externalBase = (proto: string, host: string) => `${proto}://${host}`;
@@ -24,6 +33,7 @@ export function registerSsoRoutes(app: FastifyInstance, db: DB): void {
     const cfg = ssoConfig(db);
     if (!cfg.googleEnabled || !cfg.googleClientId)
       return reply.code(400).send({ error: 'Google sign-in is not configured' });
+    prunePending();
     const { verifier, challenge } = pkcePair();
     const state = randomBytes(16).toString('base64url');
     const nonce = randomUUID();
@@ -36,8 +46,10 @@ export function registerSsoRoutes(app: FastifyInstance, db: DB): void {
     const cfg = ssoConfig(db);
     const q = req.query as { code?: string; state?: string; error?: string };
     if (q.error) return reply.code(400).send({ error: q.error });
+    prunePending();
     const tx = q.state ? pending.get(q.state) : null;
-    if (!tx || !q.code) return reply.code(400).send({ error: 'Invalid or expired sign-in state' });
+    if (!tx || !q.code || Date.now() - tx.created > PENDING_TTL_MS)
+      return reply.code(400).send({ error: 'Invalid or expired sign-in state' });
     pending.delete(q.state!);
     const redirectUri = `${externalBase(req.protocol, req.headers.host ?? 'localhost')}/api/auth/google/callback`;
     const ex = await googleExchangeCode(cfg, q.code, redirectUri, tx.verifier);
@@ -47,7 +59,7 @@ export function registerSsoRoutes(app: FastifyInstance, db: DB): void {
     const prov = ssoProvision(db, claims.email, claims.name, 'google');
     if ('error' in prov) return reply.code(403).send({ error: prov.error });
     // bounce into the SPA with the session cookie set
-    reply.header('Set-Cookie', `kraeon=${prov.session}; Path=/; HttpOnly; SameSite=Lax${req.protocol === 'https' ? '; Secure' : ''}`);
+    setSessionCookie(reply, req, prov.session);
     return reply.redirect('/#/guides');
   });
 
@@ -64,7 +76,8 @@ export function registerSsoRoutes(app: FastifyInstance, db: DB): void {
     if (!cfg.samlEnabled) return reply.code(400).send({ error: 'SAML is not configured' });
     const body = req.body as { SAMLResponse?: string };
     if (!body.SAMLResponse) return reply.code(400).send({ error: 'SAMLResponse required' });
-    const prof = await validateSamlResponse(db, body.SAMLResponse);
+    const acs = `${req.protocol}://${req.headers.host ?? 'localhost'}/api/auth/saml/callback`;
+    const prof = await validateSamlResponse(db, body.SAMLResponse, acs);
     if ('error' in prof) return reply.code(400).send({ error: prof.error });
     const prov = ssoProvision(db, prof.email, prof.name, 'saml');
     if ('error' in prov) return reply.code(403).send({ error: prov.error });
@@ -75,19 +88,21 @@ export function registerSsoRoutes(app: FastifyInstance, db: DB): void {
         const target = map[g];
         if (!target) continue;
         const [wsId, role] = target.split(':');
-        const { addMember, memberRole } = await import('../../db/repo/workspaces.js');
+        // unknown roles fall back to editor — never store arbitrary strings
+        const safeRole = isWorkspaceRole(role) ? role : 'editor';
         if (wsId && !memberRole(db, wsId, prov.user.id))
-          addMember(db, wsId, prov.user.id, (role ?? 'editor') as never);
+          addMember(db, wsId, prov.user.id, safeRole);
       }
     } catch { /* ignore bad map */ }
-    reply.header('Set-Cookie', `kraeon=${prov.session}; Path=/; HttpOnly; SameSite=Lax${req.protocol === 'https' ? '; Secure' : ''}`);
+    setSessionCookie(reply, req, prov.session);
     return reply.redirect('/#/guides');
   });
 
   app.get('/api/auth/saml/metadata', async (_req, reply) => {
     const cfg = ssoConfig(db);
+    const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
     reply.type('application/xml').send(`<?xml version="1.0"?>
-<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="${cfg.samlIssuer}">
+<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="${esc(cfg.samlIssuer)}">
   <md:SPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
     <md:AssertionConsumerService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="/api/auth/saml/callback" index="0" isDefault="true"/>
   </md:SPSSODescriptor>
@@ -96,10 +111,9 @@ export function registerSsoRoutes(app: FastifyInstance, db: DB): void {
 
   // SCIM token management (org admin)
   app.post('/api/security/scim-token', async (req, reply) => {
-    if (!req.user || (req.user.org_role !== 'owner' && req.user.org_role !== 'admin'))
-      return reply.code(403).send({ error: 'Org admins only' });
+    if (!(await requireOrgAdmin(req, reply))) return;
     const raw = createScimToken(db);
-    audit(db, req.user.id, 'scim.token_created', 'settings', 'scim');
+    audit(db, req.user!.id, 'scim.token_created', 'settings', 'scim');
     return { token: raw }; // shown once
   });
 }

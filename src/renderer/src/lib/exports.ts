@@ -89,8 +89,7 @@ function saveBlob(name: string, data: Uint8Array | Blob, filterName: string, ext
   const bytes = data instanceof Blob ? null : data;
   if (window.kraeon?.saveFile) {
     const p = bytes ? Promise.resolve(bytes) : (data as Blob).arrayBuffer().then((b) => new Uint8Array(b));
-    const dir = localStorage.getItem('kraeon.exportDir');
-    return p.then((u8) => window.kraeon!.saveFile(name, u8, filterName, ext, dir ? `${dir}/${name}` : undefined))
+    return p.then((u8) => window.kraeon!.saveFile(name, u8, filterName, ext))
       .then((r) => (r.ok ? (r.path ?? name) : null));
   }
   const blob = data instanceof Blob ? data : new Blob([data.buffer as ArrayBuffer]);
@@ -137,9 +136,7 @@ export async function runExport(
       imgDims: (s: Step) => dims.get(s.id) ?? null,
     } as Parameters<typeof renderGuideHtml>[1]);
     if (window.kraeon?.exportPdf) {
-      const dir = localStorage.getItem('kraeon.exportDir');
-      const r = await window.kraeon.exportPdf(html, `${fileBase}.pdf`, opts.pdfPageSize ?? 'A4',
-        dir ? `${dir}/${fileBase}.pdf` : undefined);
+      const r = await window.kraeon.exportPdf(html, `${fileBase}.pdf`, opts.pdfPageSize ?? 'A4');
       return { ok: !!r.ok, message: r.ok ? `Saved ${r.path}` : 'Cancelled' };
     }
     const w = window.open('', '_blank');

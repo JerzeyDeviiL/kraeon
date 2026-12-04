@@ -8,8 +8,7 @@ export async function saveBlobShim(
 ): Promise<string | null> {
   const bytes = data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data;
   if (window.kraeon?.saveFile) {
-    const dir = localStorage.getItem('kraeon.exportDir');
-    const r = await window.kraeon.saveFile(name, bytes, filterName, ext, dir ? `${dir}/${name}` : undefined);
+    const r = await window.kraeon.saveFile(name, bytes, filterName, ext);
     return r.ok ? (r.path ?? name) : null;
   }
   const blob = data instanceof Blob ? data : new Blob([bytes.buffer as ArrayBuffer]);

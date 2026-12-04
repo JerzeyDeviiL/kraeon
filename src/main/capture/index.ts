@@ -1,4 +1,5 @@
-import { BrowserWindow, desktopCapturer, globalShortcut, ipcMain, screen } from 'electron';
+import { BrowserWindow, desktopCapturer, globalShortcut, screen } from 'electron';
+import { ipcHandle, ipcOn, registerAuxSender } from '../ipcGuard.js';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { uIOhook, UiohookKey } from 'uiohook-napi';
@@ -7,6 +8,8 @@ import type { DB } from '../db/index.js';
 import { getSetting } from '../db/repo/settings.js';
 import { fitHudWindow, hudFontCss, hudHtml, placeHudTopRight } from '../hudHtml.js';
 import type { CaptureEvent } from '../../shared/types.js';
+import { startUiTarget, stopUiTarget, targetRectAt } from './uiTarget.js';
+import { fallbackTargetRect, plausibleTargetRect, type ViewportRect } from '../../shared/targetRect.js';
 
 const req = createRequire(process.cwd() + '/');
 
@@ -80,12 +83,14 @@ function openHud(cap: ActiveCapture): void {
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
+      sandbox: true,
     },
   });
   hud.setContentProtection(true); // excluded from screenshots
   hud.setAlwaysOnTop(true, 'screen-saver');
   placeHudTopRight(hud, 16);
   cap.hud = hud;
+  registerAuxSender(hud);
   void (async () => {
     try {
       await hud.loadURL(
@@ -139,6 +144,23 @@ function insideOwnWindow(x: number, y: number): boolean {
 
 let clickInFlight = false;
 
+// UIA ControlType -> the role words stepTitle understands
+const UIA_ROLES: Record<string, string> = {
+  Button: 'button',
+  SplitButton: 'button',
+  Hyperlink: 'link',
+  TabItem: 'tab',
+  CheckBox: 'checkbox',
+  MenuItem: 'menuitem',
+  RadioButton: 'radio',
+  ListItem: 'option',
+  Edit: 'field',
+};
+
+function uiaRole(type: string | undefined): string | undefined {
+  return type ? UIA_ROLES[type] : undefined;
+}
+
 async function onMouseDown(e: { x: number; y: number; button: unknown }): Promise<void> {
   if (!active || active.paused || clickInFlight || Number(e.button) !== 1) return;
   if (insideOwnWindow(e.x, e.y)) return;
@@ -147,17 +169,47 @@ async function onMouseDown(e: { x: number; y: number; button: unknown }): Promis
     await flushTyping();
     const display = screen.getDisplayNearestPoint({ x: e.x, y: e.y });
     const win = await activeWindowTitle();
-    const png = await grabDisplay(display);
+    // UIA lookup runs in parallel with the screenshot grab; it answers in
+    // physical screen px while uiohook/Electron work in DIP.
+    const phys = screen.dipToScreenPoint({ x: e.x, y: e.y });
+    const [png, uia] = await Promise.all([
+      grabDisplay(display),
+      targetRectAt(phys.x, phys.y),
+    ]);
+    const vx = e.x - display.bounds.x;
+    const vy = e.y - display.bounds.y;
+    const vw = display.size.width;
+    const vh = display.size.height;
+    // physical rect -> viewport DIP rect (per-corner conversion handles
+    // per-display scaling); implausible answers fall back to a button-sized box
+    let target: ViewportRect | null = null;
+    if (uia) {
+      const p1 = screen.screenToDipPoint({ x: uia.x, y: uia.y });
+      const p2 = screen.screenToDipPoint({ x: uia.x + uia.w, y: uia.y + uia.h });
+      const cand = {
+        x: p1.x - display.bounds.x,
+        y: p1.y - display.bounds.y,
+        w: p2.x - p1.x,
+        h: p2.y - p1.y,
+      };
+      target = plausibleTargetRect(cand, vx, vy, vw, vh);
+    }
+    const rect = target ?? fallbackTargetRect(vx, vy, vw, vh);
     const event: CaptureEvent = {
       type: 'click',
-      x: e.x - display.bounds.x,
-      y: e.y - display.bounds.y,
-      vw: display.size.width,
-      vh: display.size.height,
+      x: vx,
+      y: vy,
+      vw,
+      vh,
       dpr: display.scaleFactor,
+      rect,
+      rectSource: target ? 'uia' : 'fallback',
       windowTitle: win?.title,
       appName: win?.app,
-      label: win?.title ?? '',
+      // element name from UIA (kept even if its rect failed the plausibility
+      // check) so the step title says what was clicked, not just the window
+      label: uia?.name ?? '',
+      role: uiaRole(uia?.type),
       ts: new Date().toISOString(),
     };
     await postStep(active!, event, png);
@@ -291,6 +343,7 @@ export async function startCapture(
   };
 
   if (!hooksRunning) {
+    startUiTarget();
     uIOhook.on('mousedown', (e) => void onMouseDown(e));
     uIOhook.on('keydown', (e) => onKeyDown(e));
     uIOhook.start();
@@ -318,6 +371,7 @@ export async function stopCapture(): Promise<void> {
     }
     hooksRunning = false;
   }
+  stopUiTarget();
   globalShortcut.unregister('CommandOrControl+Alt+P');
   active.hud?.destroy();
   active = null;
@@ -342,13 +396,13 @@ export function captureStatus(): {
 }
 
 export function registerCaptureIpc(db: DB, getWindow: () => BrowserWindow | null): void {
-  ipcMain.handle('capture:start', (_e, input) => {
+  ipcHandle('capture:start', (_e, input) => {
     const w = getWindow();
     if (!w) return { ok: false, error: 'No window.' };
     return startCapture(input, db, w);
   });
-  ipcMain.handle('capture:stop', () => stopCapture());
-  ipcMain.handle('capture:status', () => captureStatus());
-  ipcMain.handle('capture:control', (_e, action: string) => control(action));
-  ipcMain.on('hud:action', (_e, action: string) => void control(action));
+  ipcHandle('capture:stop', () => stopCapture());
+  ipcHandle('capture:status', () => captureStatus());
+  ipcHandle('capture:control', (_e, action: string) => control(action));
+  ipcOn('hud:action', (_e, action: string) => void control(action));
 }

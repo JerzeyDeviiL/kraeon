@@ -1,15 +1,15 @@
 import { createReadStream, existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
-import imageSize from 'image-size';
+import { imageSize } from 'image-size';
 import type { FastifyInstance } from 'fastify';
 import { createImage, getImage } from '../../db/repo/images.js';
 import { getStep, updateStep } from '../../db/repo/steps.js';
 import { touchGuide } from '../../db/repo/guides.js';
-import { canWrite, guideRole } from '../context.js';
+import { guideAccess, canEdit } from '../perm.js';
 import { getSetting } from '../../db/repo/settings.js';
 
-const EXT_MIME: Record<string, string> = {
+export const EXT_MIME: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -59,13 +59,13 @@ export function imageRoutes(app: FastifyInstance): void {
     if (stepId) {
       const step = getStep(db, stepId);
       if (!step) return reply.code(404).send({ error: 'Step not found.' });
-      if (!canWrite(guideRole(db, req, step.guide_id))) {
+      if (!canEdit(guideAccess(db, req.user, step.guide_id))) {
         return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
       }
     }
     if (originalImageId) {
       const guideId = imageGuideId(db, originalImageId);
-      if (guideId && !canWrite(guideRole(db, req, guideId))) {
+      if (guideId && !canEdit(guideAccess(db, req.user, guideId))) {
         return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
       }
     }
@@ -116,11 +116,25 @@ export function imageRoutes(app: FastifyInstance): void {
     if (variant === 'flattened' && flattened) img = flattened;
 
     const guideId = imageGuideId(db, img.id) ?? imageGuideId(db, id);
-    if (flattened && img.original_image_id === null) {
-      // requesting the original while a flattened variant exists
-      const role = guideId ? guideRole(db, req, guideId) : null;
-      if (role === 'viewer' || (guideId && !role)) {
-        return reply.code(403).send({ error: 'Only editors can access the original image.' });
+    if (!guideId) {
+      // Orphan uploads (no step references them) are session-only — API
+      // tokens must not be able to enumerate unattached files.
+      if (req.authScope !== 'session') {
+        return reply.code(404).send({ error: 'Image not found.' });
+      }
+    } else {
+      const access = guideAccess(db, req.user, guideId);
+      if (!access) return reply.code(403).send({ error: 'No access to this image.' });
+      // Originals are edit-only once a flattened variant exists or the owning
+      // step's PII scan is still pending — viewers get the flattened render.
+      if (img.original_image_id === null) {
+        const attachedId = img.id;
+        const pending = !!db
+          .prepare(`SELECT 1 FROM steps WHERE image_id = ? AND pii_status = 'pending' LIMIT 1`)
+          .get(attachedId);
+        if ((flattened || pending) && access !== 'edit') {
+          return reply.code(403).send({ error: 'Only editors can access the original image.' });
+        }
       }
     }
 
@@ -138,7 +152,7 @@ export function imageRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const step = getStep(db, id);
     if (!step) return reply.code(404).send({ error: 'Step not found.' });
-    if (!canWrite(guideRole(db, req, step.guide_id))) {
+    if (!canEdit(guideAccess(db, req.user, step.guide_id))) {
       return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
     }
     updateStep(db, id, { image_id: null, pii_status: 'clean' });

@@ -1,6 +1,7 @@
-import { BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, screen, session } from 'electron';
+import { BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, screen, session } from 'electron';
 import { writeFile, mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { ipcHandle, ipcOn, registerAuxSender } from './ipcGuard.js';
 import type { DB } from './db/index.js';
 import { getSetting } from './db/repo/settings.js';
 import { fitHudWindow, hudFontCss, hudHtml, placeHudTopRight } from './hudHtml.js';
@@ -30,8 +31,10 @@ export async function openVideoHud(): Promise<void> {
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
+      sandbox: true,
     },
   });
+  registerAuxSender(videoHud);
   videoHud.setContentProtection(true);
   videoHud.setAlwaysOnTop(true, 'screen-saver');
   placeHudTopRight(videoHud, 60);
@@ -128,6 +131,7 @@ function runCountdown(seconds: number): Promise<{ ok: boolean; cancelled?: boole
       webPreferences: {
         preload: join(__dirname, '../preload/index.js'),
         contextIsolation: true,
+        sandbox: true,
       },
     });
     w.setContentProtection(true);
@@ -195,14 +199,14 @@ export function registerVideoIpc(_db: DB, getWindow: () => BrowserWindow | null)
       .catch(() => callback({}));
   });
 
-  ipcMain.handle('video:pick', (_e, sourceId: string, audio: boolean) => {
+  ipcHandle('video:pick', (_e, sourceId: string, audio: boolean) => {
     pendingSourceId = sourceId;
     pendingAudio = !!audio;
   });
 
-  ipcMain.handle('video:countdown', (_e, seconds: number) => runCountdown(seconds));
+  ipcHandle('video:countdown', (_e, seconds: number) => runCountdown(seconds));
 
-  ipcMain.handle('video:sources', async () => {
+  ipcHandle('video:sources', async () => {
     const sources = await desktopCapturer.getSources({
       types: ['screen', 'window'],
       thumbnailSize: { width: 320, height: 200 },
@@ -217,19 +221,19 @@ export function registerVideoIpc(_db: DB, getWindow: () => BrowserWindow | null)
     }));
   });
 
-  ipcMain.handle('video:hudOpen', () => openVideoHud());
-  ipcMain.handle('video:hudClose', () => closeVideoHud());
-  ipcMain.handle('video:hudUpdate', (_e, d: { time: string; paused: boolean }) =>
+  ipcHandle('video:hudOpen', () => openVideoHud());
+  ipcHandle('video:hudClose', () => closeVideoHud());
+  ipcHandle('video:hudUpdate', (_e, d: { time: string; paused: boolean }) =>
     updateVideoHud(d.time, d.paused));
-  ipcMain.on('video-hud:action', (_e, action: string) => sendControl(action));
+  ipcOn('video-hud:action', (_e, action: string) => sendControl(action));
 
   // PDF export: render print-mode HTML in a hidden window, printToPDF.
-  ipcMain.handle(
+  ipcHandle(
     'export:pdf',
-    async (_e, html: string, suggestedName: string, pageSize?: string, destPath?: string) => {
+    async (_e, html: string, suggestedName: string, pageSize?: string) => {
       const win = new BrowserWindow({
         show: false,
-        webPreferences: { offscreen: true },
+        webPreferences: { offscreen: true, javascript: false, sandbox: true },
       });
       try {
         await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
@@ -242,10 +246,13 @@ export function registerVideoIpc(_db: DB, getWindow: () => BrowserWindow | null)
           footerTemplate:
             '<div style="font-size:8px;width:100%;text-align:center;color:#999"><span class="pageNumber"></span> / <span class="totalPages"></span></div>',
         });
-        if (destPath) {
-          await mkdir(join(destPath, '..'), { recursive: true }).catch(() => undefined);
-          await writeFile(destPath, pdf);
-          return { ok: true, path: destPath };
+        // E2E hook: main-process env var only — never a renderer-supplied path
+        const e2eDir = process.env.KRAEON_E2E_OUTDIR;
+        if (e2eDir) {
+          const p = join(e2eDir, basename(suggestedName));
+          await mkdir(e2eDir, { recursive: true });
+          await writeFile(p, pdf);
+          return { ok: true, path: p };
         }
         const w = getWindow();
         const res = await dialog.showSaveDialog(w ?? BrowserWindow.getAllWindows()[0], {
@@ -262,13 +269,15 @@ export function registerVideoIpc(_db: DB, getWindow: () => BrowserWindow | null)
   );
 
   // Generic save dialog for binary blobs produced in the renderer.
-  ipcMain.handle(
+  ipcHandle(
     'export:saveFile',
-    async (_e, suggestedName: string, data: Uint8Array, filterName: string, ext: string, destPath?: string) => {
-      if (destPath) {
-        await mkdir(join(destPath, '..'), { recursive: true }).catch(() => undefined);
-        await writeFile(destPath, Buffer.from(data));
-        return { ok: true, path: destPath };
+    async (_e, suggestedName: string, data: Uint8Array, filterName: string, ext: string) => {
+      const e2eDir = process.env.KRAEON_E2E_OUTDIR;
+      if (e2eDir) {
+        const p = join(e2eDir, basename(suggestedName));
+        await mkdir(e2eDir, { recursive: true });
+        await writeFile(p, Buffer.from(data));
+        return { ok: true, path: p };
       }
       const w = getWindow();
       const res = await dialog.showSaveDialog(w ?? BrowserWindow.getAllWindows()[0], {
@@ -282,11 +291,11 @@ export function registerVideoIpc(_db: DB, getWindow: () => BrowserWindow | null)
     },
   );
 
-  ipcMain.handle('clipboard:write', (_e, html: string, text: string) => {
+  ipcHandle('clipboard:write', (_e, html: string, text: string) => {
     clipboard.write({ html, text });
   });
-  ipcMain.handle('clipboard:read', () => ({ html: clipboard.readHTML(), text: clipboard.readText() }));
 
-  ipcMain.handle('export:setting', (_e, key: string) =>
-    Promise.resolve(getSetting(_db, key)));
+  // settings readable over IPC must never include secrets
+  ipcHandle('export:setting', (_e, key: string) =>
+    Promise.resolve(/^(scim\.|integrations\.|sso\.google\.clientSecret)/.test(key) ? null : getSetting(_db, key)));
 }

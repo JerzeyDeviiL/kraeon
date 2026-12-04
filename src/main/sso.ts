@@ -2,12 +2,13 @@
 // and SAML 2.0 SP-initiated via @node-saml/node-saml. All config lives in
 // settings; both support JIT provisioning + allowed-domain lists.
 import { createRemoteJWKSet, jwtVerify, createLocalJWKSet, type JSONWebKeySet } from 'jose';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import type { DB } from './db/index.js';
 import { getSetting, setSetting } from './db/repo/settings.js';
 import { findUserByEmail, createUser } from './db/repo/users.js';
 import { createSession } from './db/repo/sessions.js';
 import { addMember, listWorkspaces } from './db/repo/workspaces.js';
+import { isWorkspaceRole } from './server/perm.js';
 import { audit } from './audit.js';
 import type { User } from '../shared/types.js';
 
@@ -24,7 +25,7 @@ export function ssoConfig(db: DB) {
     allowedDomains: (getSetting(db, 'sso.allowedDomains') ?? '')
       .split(',').map((d) => d.trim().toLowerCase()).filter(Boolean),
     jitProvision: getSetting(db, 'sso.jit') !== '0',
-    jitRole: (getSetting(db, 'sso.jitRole') ?? 'editor') as 'admin' | 'editor' | 'viewer',
+    jitRole: isWorkspaceRole(getSetting(db, 'sso.jitRole')) ? (getSetting(db, 'sso.jitRole') as 'admin' | 'editor' | 'viewer') : 'editor',
     jitWorkspace: getSetting(db, 'sso.jitWorkspace') ?? '',
     requireSso: getSetting(db, 'sso.require') === '1',
   };
@@ -143,9 +144,28 @@ export async function validateGoogleIdToken(
 }
 
 // ---------- SAML ----------
+// Assertion replay cache: a captured SAMLResponse must not be usable twice.
+// Keyed by the assertion/response ID, kept until NotOnOrAfter (fallback 10 min).
+const samlReplay = new Map<string, number>();
+
+function assertionIdAndExpiry(samlResponseB64: string): { id: string; expires: number } | null {
+  try {
+    const xml = Buffer.from(samlResponseB64, 'base64').toString('utf8');
+    const id =
+      /<(?:\w+:)?Assertion[^>]*\sID="([^"]+)"/.exec(xml)?.[1] ??
+      /<(?:\w+:)?Response[^>]*\sID="([^"]+)"/.exec(xml)?.[1];
+    if (!id) return null;
+    const noa = /NotOnOrAfter="([^"]+)"/.exec(xml)?.[1];
+    return { id, expires: noa ? Date.parse(noa) : Date.now() + 600_000 };
+  } catch {
+    return null;
+  }
+}
+
 export async function validateSamlResponse(
   db: DB,
   samlResponseB64: string,
+  callbackUrl = 'http://localhost/api/auth/saml/callback',
 ): Promise<{ email: string; name: string; groups: string[] } | { error: string }> {
   const cfg = ssoConfig(db);
   if (!cfg.samlEnabled || !cfg.samlEntryPoint || !cfg.samlCert)
@@ -154,7 +174,8 @@ export async function validateSamlResponse(
     const { SAML } = await import('@node-saml/node-saml');
     const saml = new SAML({
       issuer: cfg.samlIssuer,
-      callbackUrl: 'http://localhost/auth/saml/callback', // ACS path checked via redirect, not enforced here
+      audience: cfg.samlIssuer,
+      callbackUrl, // the ACS URL this response was posted to
       idpCert: cfg.samlCert,
       entryPoint: cfg.samlEntryPoint,
       wantAuthnResponseSigned: false, // IdPs commonly sign only the assertion; the assertion signature is required below
@@ -162,6 +183,13 @@ export async function validateSamlResponse(
     });
     const { profile } = await saml.validatePostResponseAsync({ SAMLResponse: samlResponseB64 });
     if (!profile) return { error: 'No profile in response' };
+    const key = assertionIdAndExpiry(samlResponseB64);
+    if (key) {
+      const now = Date.now();
+      for (const [k, exp] of samlReplay) if (exp <= now) samlReplay.delete(k);
+      if (samlReplay.has(key.id)) return { error: 'This sign-in response was already used' };
+      samlReplay.set(key.id, key.expires);
+    }
     const p = profile as Record<string, unknown>;
     const email = String(p.email ?? p.mail ?? p.nameID ?? '');
     if (!email) return { error: 'No email attribute in assertion' };
@@ -192,5 +220,7 @@ export function createScimToken(db: DB): string {
 export function checkScimToken(db: DB, raw: string): boolean {
   const hash = getSetting(db, 'scim.tokenHash');
   if (!hash || !raw) return false;
-  return createHash('sha256').update(raw).digest('hex') === hash;
+  const a = createHash('sha256').update(raw).digest();
+  const b = Buffer.from(hash, 'hex');
+  return a.length === b.length && timingSafeEqual(a, b);
 }

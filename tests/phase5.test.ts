@@ -183,7 +183,7 @@ describe('webhooks', () => {
     const { app, db, token, wid, g } = await setupGuide();
     const created = await app.inject({
       method: 'POST', url: `/api/workspaces/${wid}/webhooks`, headers: auth(token),
-      payload: { url: 'http://localhost:9/hook', secret: 's3cret', events: ['guide.updated'] },
+      payload: { url: 'http://192.168.1.20/hook', secret: 's3cret', events: ['guide.updated'] },
     });
     expect(created.statusCode).toBe(201);
     const hookId = created.json().id;

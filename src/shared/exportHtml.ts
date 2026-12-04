@@ -6,6 +6,7 @@
 import type { Guide, Step, StepBranch, ClickData } from './types';
 import type { Annotation, CropRect } from './annotations';
 import type { ZoomCrop } from './zoom';
+import { highlightRect, highlightBadge } from './highlight.js';
 
 export interface ExportData {
   guide: Guide;
@@ -38,6 +39,9 @@ const ALLOWED_TAGS = new Set([
   'code', 'pre', 'blockquote', 'h2', 'h3', 'h4', 'hr', 'span',
 ]);
 const URI_ATTR_OK = /^(https?|mailto):/i;
+// Elements whose bodies are never meaningful in a guide — drop contents too,
+// not just the tags, so e.g. <script>alert(1)</script> leaves no stray text.
+const RAW_TEXT_TAGS = new Set(['script', 'style', 'iframe', 'object', 'embed', 'template', 'noscript']);
 
 // Strip everything except a small safe tag allowlist; drop all attributes
 // except href on <a> (http(s)/mailto only). Everything else is escaped.
@@ -46,6 +50,7 @@ export function sanitizeHtml(html: string | null | undefined): string {
   let out = '';
   let i = 0;
   const n = html.length;
+  const lower = html.toLowerCase();
   while (i < n) {
     if (html[i] === '<') {
       const end = html.indexOf('>', i);
@@ -56,7 +61,13 @@ export function sanitizeHtml(html: string | null | undefined): string {
       if (!m) continue;
       const closing = m[1] === '/';
       const tag = m[2].toLowerCase();
-      if (!ALLOWED_TAGS.has(tag)) continue;
+      if (!ALLOWED_TAGS.has(tag)) {
+        if (!closing && RAW_TEXT_TAGS.has(tag)) {
+          const closeIdx = lower.indexOf(`</${tag}`, i);
+          i = closeIdx === -1 ? n : closeIdx;
+        }
+        continue;
+      }
       if (closing) { out += `</${tag}>`; continue; }
       const selfClose = /\/\s*$/.test(raw) || tag === 'br' || tag === 'hr';
       if (tag === 'a') {
@@ -179,7 +190,7 @@ const ANN_COLORS: Record<string, string> = {
 
 /** Inline SVG overlay: annotations (non-privacy — those are baked into
  *  flattened images) + click marker re-projected into the displayed crop. */
-export function stepOverlaySvg(step: Step, imgW: number, imgH: number): string {
+export function stepOverlaySvg(step: Step, imgW: number, imgH: number, badge?: string): string {
   const { anns, click } = parseStep(step);
   const crop = stepCrop(step, imgW, imgH) ?? { x: 0, y: 0, w: imgW, h: imgH };
   const parts: string[] = [];
@@ -211,17 +222,39 @@ export function stepOverlaySvg(step: Step, imgW: number, imgH: number): string {
     }
   }
   if (click && click.vw && click.vh) {
-    // click point in image px → crop space
-    const cx = (click.x / click.vw) * imgW - crop.x;
-    const cy = (click.y / click.vh) * imgH - crop.y;
-    const r = Math.max(4, crop.h * 0.008);
-    const off = Math.max(22, crop.h * 0.05);
-    const left = cx > crop.w / 2;
-    const bx = left ? cx - off * 2.2 : cx + off * 2.2;
-    const by = cy > crop.h * 0.5 ? cy - off * 2 : cy + off * 2;
-    parts.push(`<line x1="${cx}" y1="${cy}" x2="${bx}" y2="${by}" stroke="#C8372D" stroke-width="${Math.max(1.5, r * 0.3)}"/>`);
-    parts.push(`<circle cx="${cx}" cy="${cy}" r="${r}" fill="#C8372D"/>`);
-    parts.push(`<circle cx="${bx}" cy="${by}" r="${r * 2.6}" fill="#fff" stroke="#C8372D" stroke-width="${Math.max(2, r * 0.5)}"/><text x="${bx}" y="${by + r}" text-anchor="middle" font-family="Archivo,system-ui,sans-serif" font-weight="700" font-size="${r * 2.4}" fill="#C8372D">•</text>`);
+    const hl = highlightRect(click, imgW, imgH, crop);
+    if (hl) {
+      // red target outline: 4px pad (image space), 2.5px stroke at display
+      // scale via non-scaling-stroke, white halo underneath, badge at corner
+      const pad = 4;
+      const hx = hl.x * crop.w - pad;
+      const hy = hl.y * crop.h - pad;
+      const hw = hl.w * crop.w + pad * 2;
+      const hh = hl.h * crop.h + pad * 2;
+      parts.push(`<rect x="${hx}" y="${hy}" width="${hw}" height="${hh}" rx="6" fill="none" stroke="#fff" stroke-width="3.5" vector-effect="non-scaling-stroke"/>`);
+      parts.push(`<rect x="${hx}" y="${hy}" width="${hw}" height="${hh}" rx="6" fill="none" stroke="#E5322D" stroke-width="2.5" vector-effect="non-scaling-stroke"/>`);
+      const bg = highlightBadge(hl);
+      const dir = bg.corner === 'tl' ? -1 : 1;
+      const bxp = (bg.corner === 'tl' ? hl.x : hl.x + hl.w) * crop.w;
+      const byp = (bg.corner === 'tl' ? hl.y : hl.y + hl.h) * crop.h;
+      const rb = Math.max(10, crop.h * 0.02);
+      const bcx = bxp + dir * (pad + rb + 3);
+      const bcy = byp + dir * (pad + rb + 3);
+      parts.push(`<rect x="${bcx - rb}" y="${bcy - rb}" width="${rb * 2}" height="${rb * 2}" rx="${rb * 0.35}" fill="#1E2A36" stroke="#fff" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`);
+      parts.push(`<text x="${bcx}" y="${bcy + rb * 0.36}" text-anchor="middle" font-family="Archivo,system-ui,sans-serif" font-weight="700" font-size="${rb * 1.15}" fill="#fff">${esc(badge ?? '')}</text>`);
+    } else {
+      // click point in image px → crop space
+      const cx = (click.x / click.vw) * imgW - crop.x;
+      const cy = (click.y / click.vh) * imgH - crop.y;
+      const r = Math.max(4, crop.h * 0.008);
+      const off = Math.max(22, crop.h * 0.05);
+      const left = cx > crop.w / 2;
+      const bx = left ? cx - off * 2.2 : cx + off * 2.2;
+      const by = cy > crop.h * 0.5 ? cy - off * 2 : cy + off * 2;
+      parts.push(`<line x1="${cx}" y1="${cy}" x2="${bx}" y2="${by}" stroke="#C8372D" stroke-width="${Math.max(1.5, r * 0.3)}"/>`);
+      parts.push(`<circle cx="${cx}" cy="${cy}" r="${r}" fill="#C8372D"/>`);
+      parts.push(`<circle cx="${bx}" cy="${by}" r="${r * 2.6}" fill="#fff" stroke="#C8372D" stroke-width="${Math.max(2, r * 0.5)}"/><text x="${bx}" y="${by + r}" text-anchor="middle" font-family="Archivo,system-ui,sans-serif" font-weight="700" font-size="${r * 2.4}" fill="#C8372D">•</text>`);
+    }
   }
   if (!parts.length) return '';
   const defs = `<defs><marker id="ah-C8372D" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#C8372D"/></marker><marker id="ah-2B5DBD" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#2B5DBD"/></marker><marker id="ah-1E2A36" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#1E2A36"/></marker><marker id="ah-2F7D4F" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#2F7D4F"/></marker><marker id="ah-B7791F" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#B7791F"/></marker></defs>`;
@@ -253,7 +286,7 @@ export function renderGuideHtml(data: ExportData, opts: RenderOpts): string {
     const src = opts.imageSrc(s);
     if (src) {
       const dims = imgDims?.(s) ?? null;
-      const overlay = dims ? stepOverlaySvg(s, dims.w, dims.h) : '';
+      const overlay = dims ? stepOverlaySvg(s, dims.w, dims.h, it.number ?? '') : '';
       imgBlock = `<div class="shot"><img src="${esc(src)}" alt="${esc(s.title)}"/>${overlay}</div>`;
     }
     if (s.kind === 'heading') {

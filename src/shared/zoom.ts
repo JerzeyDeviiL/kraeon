@@ -9,16 +9,32 @@ export interface ZoomCrop {
   h: number;
 }
 
+/**
+ * Target-framed crop in IMAGE pixel coords. The crop keeps the image aspect;
+ * its width is driven by the target size so a full-desktop screenshot still
+ * gets ~2-3x while a small button gets context around it — and a huge target
+ * is never cut off (the crop may exceed the 0.6 cap up to the full image).
+ * targetW/targetH are the click-target rect in image px (0 = point-only click).
+ */
 export function computeZoom(
   imgW: number,
   imgH: number,
   clickX: number,
   clickY: number,
-  zoom = 2,
+  targetW = 0,
+  targetH = 0,
 ): ZoomCrop {
   if (imgW <= 0 || imgH <= 0) return { x: 0, y: 0, w: 0, h: 0 };
-  const w = Math.min(imgW, imgW / zoom);
-  const h = Math.min(imgH, imgH / zoom);
+  // crop covers this fraction of the image in each dimension
+  let f = clamp(Math.max((targetW * 4) / imgW, 1 / 3), 1 / 3, 0.6);
+  // the whole target + 8% margin must fit inside the crop
+  const needW = (targetW * 1.16) / imgW;
+  const needH = (targetH * 1.16) / imgH;
+  f = clamp(Math.max(f, needW, needH), 1 / imgW, 1);
+  const w = f * imgW;
+  const h = f * imgH;
+  // clickX/clickY is the framing center — callers pass the target center when
+  // a target rect exists, else the click point
   const x = clamp(clickX - w / 2, 0, imgW - w);
   const y = clamp(clickY - h / 2, 0, imgH - h);
   return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };

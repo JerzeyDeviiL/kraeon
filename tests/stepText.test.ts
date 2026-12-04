@@ -59,6 +59,16 @@ describe('stepTitle', () => {
       stepTitle({ ...base, type: 'input', windowTitle: 'Notepad', value: 'hello' }),
     ).toBe('Type text in "Notepad"');
   });
+  it('desktop click prefers the element name over the window title', () => {
+    expect(
+      stepTitle({ ...base, windowTitle: 'Kraeon', label: 'Heading', role: 'button' }),
+    ).toBe('Click button "Heading"');
+    expect(stepTitle({ ...base, windowTitle: 'Notepad', label: 'Search', role: 'field' })).toBe(
+      'Click field "Search"',
+    );
+    expect(stepTitle({ ...base, windowTitle: 'Notepad', label: '' })).toBe('Click in "Notepad"');
+    expect(stepTitle({ ...base })).toBe('Click');
+  });
   it('truncates long labels and collapses whitespace', () => {
     const long = 'a'.repeat(80);
     const t = stepTitle({ ...base, label: long });

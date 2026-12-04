@@ -8,8 +8,7 @@ import {
   updateGuide,
 } from '../../db/repo/guides.js';
 import { memberRole } from '../../db/repo/workspaces.js';
-import { canWrite } from '../context.js';
-import { guideAccess } from '../perm.js';
+import { guideAccess, canWriteWorkspace } from '../perm.js';
 import { enqueueWebhook } from '../../webhooks.js';
 import type { GuideStatus } from '../../../shared/types.js';
 
@@ -31,7 +30,7 @@ export function guideRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ error: 'workspaceId and title are required.' });
     }
     const role = memberRole(db, body.workspaceId, req.user!.id);
-    if (!canWrite(role)) {
+    if (!canWriteWorkspace(role)) {
       return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
     }
     const guide = createGuide(db, {

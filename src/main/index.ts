@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell, safeStorage } from 'electron';
+import { app, BrowserWindow, shell, safeStorage } from 'electron';
 import { networkInterfaces } from 'node:os';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import { registerVideoIpc } from './video.js';
 import { registerCaptureIpc, stopCapture } from './capture/index.js';
 import { saveIntegrationToken, loadIntegrationToken, pushToNotion, pushToConfluence } from './integrations.js';
 import { registerPublishIpc } from './publish.js';
+import { ipcHandle, setIpcAppOrigin, isAllowedExternalUrl } from './ipcGuard.js';
 
 const DEFAULT_PORT = 47821;
 
@@ -88,31 +89,40 @@ async function bootstrap(): Promise<void> {
         if (a.family === 'IPv4' && !a.internal) urls.push(`${httpsOpts ? 'https' : 'http'}://${a.address}:${port}`);
     return urls;
   };
-  ipcMain.handle('team:info', () => ({ enabled: teamMode, lanUrls: lanUrls(), port }));
+  ipcHandle('team:info', () => ({ enabled: teamMode, lanUrls: lanUrls(), port }));
 
   // Integrations: tokens encrypted with safeStorage; push uses mocked-testable HTTP.
-  ipcMain.handle('integrations:save', (_e, provider: 'notion' | 'confluence', blob: Record<string, string>) =>
-    saveIntegrationToken(db, provider, blob, (t) =>
+  const decryptToken = (t: string) => {
+    try {
+      return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(t, 'base64')) : null;
+    } catch {
+      return null;
+    }
+  };
+  ipcHandle('integrations:save', (_e, provider: 'notion' | 'confluence', blob: Record<string, string>) => {
+    // blank token keeps the stored one (the UI only ever sees it masked)
+    if (!blob.token) {
+      const existing = loadIntegrationToken(db, provider, decryptToken);
+      if (existing?.token) blob = { ...blob, token: existing.token };
+    }
+    return saveIntegrationToken(db, provider, blob, (t) =>
       safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(t).toString('base64') : null,
-    ),
-  );
-  ipcMain.handle('integrations:load', (_e, provider: 'notion' | 'confluence') =>
-    loadIntegrationToken(db, provider, (t) => {
-      try {
-        return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(t, 'base64')) : null;
-      } catch {
-        return null;
-      }
-    }),
-  );
-  ipcMain.handle('integrations:push', async (_e, guideId: string, provider: 'notion' | 'confluence') => {
-    const creds = loadIntegrationToken(db, provider, (t) => {
-      try {
-        return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(t, 'base64')) : null;
-      } catch {
-        return null;
-      }
-    });
+    );
+  });
+  ipcHandle('integrations:load', (_e, provider: 'notion' | 'confluence') => {
+    const creds = loadIntegrationToken(db, provider, decryptToken);
+    if (!creds) return null;
+    // never hand decrypted secrets to the renderer: non-secret fields pass
+    // through, the token comes back masked (last 4 chars only)
+    const { token, ...rest } = creds;
+    return {
+      connected: true,
+      ...rest,
+      token_masked: token ? `••••${String(token).slice(-4)}` : undefined,
+    };
+  });
+  ipcHandle('integrations:push', async (_e, guideId: string, provider: 'notion' | 'confluence') => {
+    const creds = loadIntegrationToken(db, provider, decryptToken);
     if (!creds) return { ok: false, error: 'Not connected — add the token in Settings → Integrations' };
     try {
       const r = provider === 'notion'
@@ -127,15 +137,20 @@ async function bootstrap(): Promise<void> {
   const extDir = app.isPackaged
     ? join(process.resourcesPath, 'extension')
     : join(__dirname, '../../extension/dist');
-  ipcMain.handle('kraeon:extensionDir', () => (existsSync(extDir) ? extDir : null));
-  ipcMain.handle('kraeon:openExtensionDir', async () => {
+  ipcHandle('kraeon:extensionDir', () => (existsSync(extDir) ? extDir : null));
+  ipcHandle('kraeon:openExtensionDir', async () => {
     if (!existsSync(extDir)) return { ok: false, error: 'Extension files not found.' };
     const err = await shell.openPath(extDir);
     return err ? { ok: false, error: err } : { ok: true };
   });
 
-  ipcMain.handle('kraeon:serverUrl', () => serverUrl);
-  ipcMain.handle('kraeon:versions', () => ({
+  ipcHandle('kraeon:openExternal', (_e, url: string) => {
+    if (!isAllowedExternalUrl(url)) return { ok: false, error: 'URL scheme not allowed' };
+    return shell.openExternal(url).then(() => ({ ok: true })).catch((err) => ({ ok: false, error: String(err) }));
+  });
+
+  ipcHandle('kraeon:serverUrl', () => serverUrl);
+  ipcHandle('kraeon:versions', () => ({
     electron: process.versions.electron,
     node: process.versions.node,
     chrome: process.versions.chrome,
@@ -154,14 +169,34 @@ async function bootstrap(): Promise<void> {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
       backgroundThrottling: false,
     },
   });
 
+  // Only http(s)/mailto may leave the app; anything else is refused.
   win.webContents.setWindowOpenHandler(({ url: target }) => {
-    shell.openExternal(target);
+    if (isAllowedExternalUrl(target)) void shell.openExternal(target);
     return { action: 'deny' };
   });
+
+  // Navigation guard: the main window may only stay on the app origin.
+  // External links go to the OS browser via the validated openExternal path.
+  const appOrigin = isDev
+    ? new URL(process.env.ELECTRON_RENDERER_URL!).origin
+    : new URL(serverUrl).origin;
+  const guardNav = (e: Electron.Event, url: string) => {
+    try {
+      if (new URL(url).origin === appOrigin) return;
+    } catch {
+      /* unparseable → block */
+    }
+    e.preventDefault();
+    if (isAllowedExternalUrl(url)) void shell.openExternal(url);
+  };
+  win.webContents.on('will-navigate', guardNav);
+  win.webContents.on('will-redirect', guardNav);
+  setIpcAppOrigin(isDev ? process.env.ELECTRON_RENDERER_URL! : serverUrl);
 
   // Both dev and prod load the SPA; prod is served by our own server so
   // images/cookies work same-origin and a browser can use the same URL.

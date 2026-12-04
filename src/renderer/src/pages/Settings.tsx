@@ -49,6 +49,7 @@ function PinsPanel() {
 export function SettingsPage() {
   const { section } = useParams<{ section: string }>();
   const { user, workspace } = useAuth();
+  const isOrgAdmin = user?.org_role === 'owner' || user?.org_role === 'admin';
   const [theme, setTheme] = useTheme();
   const [settings, setSettings] = useState<Record<string, string> | null>(null);
   const [appVersion, setAppVersion] = useState('');
@@ -158,6 +159,7 @@ export function SettingsPage() {
       body: (
         <div className="panel">
           <h3 style={{ marginBottom: 8 }}>Capture</h3>
+          <fieldset disabled={!isOrgAdmin} style={{ border: 0, padding: 0, margin: 0 }}>
           <div className="kv">
             <span className="k">Auto-zoom captured screenshots by default</span>
             <input type="checkbox" checked={settings['capture.autoZoom'] !== '0'} onChange={(e) => void toggle('capture.autoZoom', e.target.checked)} />
@@ -170,6 +172,8 @@ export function SettingsPage() {
             <span className="k">Include typed text in desktop captures</span>
             <input type="checkbox" checked={settings['capture.desktopIncludeText'] === '1'} onChange={(e) => void toggle('capture.desktopIncludeText', e.target.checked)} />
           </div>
+          </fieldset>
+          {!isOrgAdmin && <p className="muted" style={{ fontSize: 12 }}>Only organization admins can change these settings.</p>}
           <p style={{ color: 'var(--ink-2)', fontSize: 13, marginTop: 10 }}>
             Typed text stays off by default — desktop captures then record only "Type text in
             &lt;window&gt;" with no characters.
@@ -183,6 +187,7 @@ export function SettingsPage() {
       body: (
         <div className="panel">
           <h3 style={{ marginBottom: 8 }}>Export</h3>
+          <fieldset disabled={!isOrgAdmin} style={{ border: 0, padding: 0, margin: 0 }}>
           <div className="kv">
             <span className="k">PDF page size</span>
             <select className="input" style={{ width: 120 }} value={settings['export.pdfPageSize'] ?? 'A4'} onChange={(e) => void set('export.pdfPageSize', e.target.value)}>
@@ -198,6 +203,8 @@ export function SettingsPage() {
             <span className="k">Video seconds per step</span>
             <input className="input" type="number" min={0.5} step={0.5} style={{ width: 70 }} value={settings['export.videoSecs'] ?? '4'} onChange={(e) => void set('export.videoSecs', e.target.value)} />
           </div>
+          </fieldset>
+          {!isOrgAdmin && <p className="muted" style={{ fontSize: 12 }}>Only organization admins can change these settings.</p>}
         </div>
       ),
     },
@@ -206,7 +213,7 @@ export function SettingsPage() {
       label: 'Sharing & Team',
       body: (
         <>
-          <TeamModePanel settings={settings} set={set} />
+          <TeamModePanel settings={settings} set={set} readOnly={!isOrgAdmin} />
           <PinsPanel />
         </>
       ),

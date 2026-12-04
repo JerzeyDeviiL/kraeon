@@ -2,7 +2,9 @@
 // embed.html per guide + images/, all relative paths, hostable anywhere.
 import { mkdirSync, copyFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { ipcMain, dialog, BrowserWindow } from 'electron';
+import { dialog, BrowserWindow } from 'electron';
+import { basename } from 'node:path';
+import { ipcHandle } from './ipcGuard.js';
 import type { DB } from './db/index.js';
 import type { Step, Image } from '../shared/types.js';
 import { renderGuideHtml, esc, slugify } from '../shared/exportHtml.js';
@@ -77,8 +79,10 @@ export function publishFolder(
 }
 
 export function registerPublishIpc(db: DB, dataDir: string, getWindow: () => BrowserWindow | null): void {
-  ipcMain.handle('publish:folder', async (_e, workspaceId: string, destDir?: string) => {
-    let dir = destDir;
+  ipcHandle('publish:folder', async (_e, workspaceId: string) => {
+    // E2E hook: env-var dir only, never a renderer-supplied path
+    const e2eDir = process.env.KRAEON_E2E_OUTDIR;
+    let dir = e2eDir ? join(e2eDir, basename(workspaceId)) : undefined;
     if (!dir) {
       const r = await dialog.showOpenDialog(getWindow()!, {
         title: 'Choose folder to publish into',

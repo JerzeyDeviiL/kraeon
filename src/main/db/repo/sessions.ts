@@ -23,7 +23,7 @@ export function findSessionUser(db: DB, token: string): User | null {
     .prepare(
       `SELECT u.id, u.email, u.name, u.org_role, u.created_at
        FROM sessions s JOIN users u ON u.id = s.user_id
-       WHERE s.token = ? AND s.expires_at > ?`,
+       WHERE s.token = ? AND s.expires_at > ? AND u.deactivated_at IS NULL`,
     )
     .get(token, now()) as User | undefined;
   return row ?? null;

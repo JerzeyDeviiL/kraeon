@@ -303,7 +303,7 @@ function renderStep(): void {
       <div class="prog">Step ${step.n} · can't find the target</div>
       <div class="title">${esc(step.title)}</div>
       <div class="warn">Kraeon couldn't find this element on the page. Here's what it looked like:</div>
-      ${step.image_url ? `<img src="${imgSrc(step)}" alt="">` : ''}
+      ${step.image_url ? `<img src="${esc(imgSrc(step))}" alt="">` : ''}
       <div class="body">${esc(step.body)}</div>
       <div class="row"><button data-x>Exit</button><button data-b>Back</button><button data-s class="pri">Skip →</button></div>`);
     btn(c, '[data-x]', exitTour);

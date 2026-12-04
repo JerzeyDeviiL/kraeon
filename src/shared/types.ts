@@ -54,6 +54,13 @@ export interface ClickData {
   vw: number;
   vh: number;
   dpr: number;
+  /** target rect origin, same viewport space as x/y (absent = point-only click) */
+  rx?: number;
+  ry?: number;
+  /** how the target rect was found: UIA, page element, or fallback box */
+  rectSource?: 'uia' | 'element' | 'fallback';
+  /** draw the red target outline (absent = on) */
+  highlight?: boolean;
 }
 
 export interface Step {
@@ -148,6 +155,8 @@ export interface CaptureEvent {
   dpr: number;
   /** bounding rect of the target element, viewport CSS px */
   rect?: TargetRect;
+  /** where rect came from (desktop UIA / fallback box); extension omits it */
+  rectSource?: 'uia' | 'element' | 'fallback';
   /** accessible label / element text */
   label?: string;
   role?: string;

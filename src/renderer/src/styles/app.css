@@ -964,6 +964,26 @@ img.step-img {
   filter: drop-shadow(0 1px 3px rgba(20, 24, 30, 0.25));
 }
 
+/* red click-target outline: white halo ring under a 2.5px red stroke,
+   4px outside the target rect, 6px radius — fractions position it */
+.shot .click-halo {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 7px;
+  outline: 3.5px solid #fff;
+  outline-offset: 4px;
+}
+.shot .click-outline {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 6px;
+  outline: 2.5px solid #E5322D;
+  outline-offset: 4px;
+}
+.shot .click-badge {
+  z-index: 2;
+}
+
 /* step kind chips in editor — stationery segmented control */
 .kind-bar {
   display: flex;

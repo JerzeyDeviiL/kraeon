@@ -686,6 +686,20 @@ function StepEditor({
                   Auto-zoom
                 </label>
               )}
+              {click && click.rx != null && (
+                <label style={{ fontSize: 13, color: 'var(--ink-2)', display: 'flex', gap: 5 }}>
+                  <input
+                    type="checkbox"
+                    checked={click.highlight !== false}
+                    onChange={(e) =>
+                      onPatch({
+                        click_json: JSON.stringify({ ...click, highlight: e.target.checked }),
+                      })
+                    }
+                  />
+                  Highlight click
+                </label>
+              )}
             </div>
           </div>
         ) : (

@@ -16,9 +16,11 @@ function Panel({ title, children }: { title: string; children: React.ReactNode }
 export function TeamModePanel({
   settings,
   set,
+  readOnly,
 }: {
   settings: Record<string, string>;
   set: (k: string, v: string) => Promise<void>;
+  readOnly?: boolean;
 }) {
   const [info, setInfo] = useState<{ enabled: boolean; lanUrls: string[] } | null>(null);
   useEffect(() => {
@@ -27,10 +29,13 @@ export function TeamModePanel({
   const on = settings['team.enabled'] === '1';
   return (
     <Panel title="Team mode (LAN sharing)">
+      <fieldset disabled={readOnly} style={{ border: 0, padding: 0, margin: 0 }}>
       <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <input type="checkbox" checked={on} onChange={(e) => void set('team.enabled', e.target.checked ? '1' : '0')} />
         Share this Kraeon server on your local network
       </label>
+      </fieldset>
+      {readOnly && <p className="muted" style={{ fontSize: 12 }}>Only organization admins can change this.</p>}
       <p className="muted" style={{ fontSize: 13 }}>
         Binds the server to all interfaces so teammates on your network can open the app, share links
         and embeds in their browser. <strong>Traffic is plain HTTP</strong> — only enable on trusted
@@ -257,11 +262,23 @@ export function MembersPanel({ workspaceId }: { workspaceId: string }) {
 export function IntegrationsPanel() {
   const [notion, setNotion] = useState({ token: '', parent_page_id: '' });
   const [conf, setConf] = useState({ site_url: '', email: '', token: '', space_key: '' });
+  const [masked, setMasked] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState('');
   useEffect(() => {
     if (!window.kraeon?.integrationLoad) return;
-    void window.kraeon.integrationLoad('notion').then((c) => c && setNotion(c as never));
-    void window.kraeon.integrationLoad('confluence').then((c) => c && setConf(c as never));
+    // tokens come back masked; non-secret fields prefill, token stays blank
+    void window.kraeon.integrationLoad('notion').then((c) => {
+      if (!c) return;
+      const { token_masked, connected, ...fields } = c as Record<string, unknown>;
+      if (connected) setMasked((m) => ({ ...m, notion: String(token_masked ?? '') }));
+      setNotion({ token: '', ...fields } as never);
+    });
+    void window.kraeon.integrationLoad('confluence').then((c) => {
+      if (!c) return;
+      const { token_masked, connected, ...fields } = c as Record<string, unknown>;
+      if (connected) setMasked((m) => ({ ...m, confluence: String(token_masked ?? '') }));
+      setConf({ token: '', ...fields } as never);
+    });
   }, []);
   const save = async (provider: string, blob: Record<string, string>) => {
     const r = await window.kraeon!.integrationSave(provider, blob);
@@ -279,7 +296,7 @@ export function IntegrationsPanel() {
     <Panel title="Integrations">
       <h4 style={{ margin: '4px 0' }}>Notion</h4>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <input className="input" style={{ flex: 1, minWidth: 200 }} placeholder="Internal integration token" value={notion.token} onChange={(e) => setNotion({ ...notion, token: e.target.value })} />
+        <input className="input" style={{ flex: 1, minWidth: 200 }} placeholder={masked.notion ? `Token saved (${masked.notion}) — leave blank to keep` : 'Internal integration token'} value={notion.token} onChange={(e) => setNotion({ ...notion, token: e.target.value })} />
         <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Parent page ID" value={notion.parent_page_id} onChange={(e) => setNotion({ ...notion, parent_page_id: e.target.value })} />
         <button className="btn small" onClick={() => void save('notion', notion)}>Save</button>
       </div>
@@ -287,7 +304,7 @@ export function IntegrationsPanel() {
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <input className="input" style={{ flex: 1, minWidth: 160 }} placeholder="Site URL (https://x.atlassian.net)" value={conf.site_url} onChange={(e) => setConf({ ...conf, site_url: e.target.value })} />
         <input className="input" style={{ flex: 1, minWidth: 140 }} placeholder="Email" value={conf.email} onChange={(e) => setConf({ ...conf, email: e.target.value })} />
-        <input className="input" style={{ flex: 1, minWidth: 140 }} placeholder="API token" value={conf.token} onChange={(e) => setConf({ ...conf, token: e.target.value })} />
+        <input className="input" style={{ flex: 1, minWidth: 140 }} placeholder={masked.confluence ? `API token saved (${masked.confluence}) — leave blank to keep` : 'API token'} value={conf.token} onChange={(e) => setConf({ ...conf, token: e.target.value })} />
         <input className="input" style={{ width: 90 }} placeholder="Space" value={conf.space_key} onChange={(e) => setConf({ ...conf, space_key: e.target.value })} />
         <button className="btn small" onClick={() => void save('confluence', conf)}>Save</button>
       </div>

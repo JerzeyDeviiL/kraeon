@@ -11,7 +11,7 @@ import { audit, pruneAudit } from '../../audit.js';
 import { memberRole } from '../../db/repo/workspaces.js';
 import { getGuide } from '../../db/repo/guides.js';
 import { tourPayload } from './public.js';
-import { guideAccess } from '../perm.js';
+import { guideAccess, requireOrgAdmin, isOrgAdmin} from '../perm.js';
 
 export function registerGdprRoutes(app: FastifyInstance, db: DB): void {
 
@@ -51,12 +51,20 @@ export function registerGdprRoutes(app: FastifyInstance, db: DB): void {
 
   // Admin deletes another user's data (org admin).
   app.post('/api/org/users/:id/delete', async (req, reply) => {
-    if (!req.user || (req.user.org_role !== 'owner' && req.user.org_role !== 'admin'))
-      return reply.code(403).send({ error: 'Org admins only' });
+    if (!(await requireOrgAdmin(req, reply))) return;
     const { id } = req.params as { id: string };
-    if (id === req.user.id) return reply.code(400).send({ error: 'Use self-delete for your own account' });
+    if (id === req.user!.id) return reply.code(400).send({ error: 'Use self-delete for your own account' });
+    const target = db.prepare('SELECT org_role FROM users WHERE id = ?').get(id) as { org_role: string } | undefined;
+    if (!target) return reply.code(404).send({ error: 'User not found' });
+    // only an owner may delete an owner; the last active owner is untouchable
+    if (target.org_role === 'owner') {
+      if (req.user!.org_role !== 'owner')
+        return reply.code(403).send({ error: 'Only an owner can delete an owner account' });
+      const owners = (db.prepare("SELECT COUNT(*) AS n FROM users WHERE org_role = 'owner' AND deactivated_at IS NULL").get() as { n: number }).n;
+      if (owners <= 1) return reply.code(409).send({ error: 'The last owner cannot be deleted' });
+    }
     const result = deleteUserData(db, id);
-    audit(db, req.user.id, 'gdpr.admin_delete', 'user', id, result);
+    audit(db, req.user!.id, 'gdpr.admin_delete', 'user', id, result);
     return { ok: true, ...result };
   });
 
@@ -97,11 +105,8 @@ export function deleteUserData(db: DB, userId: string): { guides_deleted: number
 
 // ---------- audit log query (org admin) ----------
 export function registerAuditRoutes(app: FastifyInstance, db: DB): void {
-  const orgAdmin = (req: { user: { org_role: string } | null }) =>
-    req.user && (req.user.org_role === 'owner' || req.user.org_role === 'admin');
-
   app.get('/api/org/audit', async (req, reply) => {
-    if (!orgAdmin(req)) return reply.code(403).send({ error: 'Org admins only' });
+    if (!(await requireOrgAdmin(req, reply))) return;
     pruneAudit(db);
     const q = req.query as { actor?: string; action?: string; from?: string; to?: string; page?: string; format?: string };
     const conds: string[] = ['1=1'];
@@ -146,6 +151,8 @@ export function registerPinRoutes(app: FastifyInstance, db: DB): void {
   app.get('/api/pins', async (req, reply) => {
     if (!req.user) return reply.code(401).send({ error: 'Sign in required' });
     const q = req.query as { workspace_id?: string };
+    if (q.workspace_id && !memberRole(db, q.workspace_id, req.user.id))
+      return reply.code(403).send({ error: 'Not a member of this workspace' });
     const rows = q.workspace_id
       ? db.prepare('SELECT p.*, g.title AS guide_title FROM pins p JOIN guides g ON g.id = p.guide_id WHERE g.workspace_id = ?').all(q.workspace_id)
       : db.prepare('SELECT p.*, g.title AS guide_title FROM pins p JOIN guides g ON g.id = p.guide_id WHERE g.workspace_id IN (SELECT workspace_id FROM workspace_members WHERE user_id = ?)').all(req.user.id);
@@ -182,7 +189,7 @@ export function registerPinRoutes(app: FastifyInstance, db: DB): void {
       .prepare('SELECT p.user_id, g.workspace_id FROM pins p JOIN guides g ON g.id = p.guide_id WHERE p.id = ?')
       .get(id) as { user_id: string; workspace_id: string } | undefined;
     if (!pin) return reply.code(404).send({ error: 'Pin not found' });
-    const orgAdmin = req.user.org_role === 'owner' || req.user.org_role === 'admin';
+    const orgAdmin = isOrgAdmin(req.user);
     const wsRole = memberRole(db, pin.workspace_id, req.user.id);
     const wsAdmin = wsRole === 'admin';
     if (pin.user_id !== req.user.id && !orgAdmin && !wsAdmin)

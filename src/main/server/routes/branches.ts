@@ -9,7 +9,7 @@ import {
   reorderBranches,
   updateBranch,
 } from '../../db/repo/branches.js';
-import { canWrite, guideRole } from '../context.js';
+import { guideAccess, canEdit } from '../perm.js';
 
 /** Branch routes: a decision step owns ordered, labelled branches of steps. */
 export function branchRoutes(app: FastifyInstance): void {
@@ -19,7 +19,7 @@ export function branchRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const step = getStep(db, id);
     if (!step) return reply.code(404).send({ error: 'Step not found.' });
-    if (!guideRole(db, req, step.guide_id)) {
+    if (!guideAccess(db, req.user, step.guide_id)) {
       return reply.code(403).send({ error: 'Guide not found.' });
     }
     return { branches: listBranches(db, id) };
@@ -29,7 +29,7 @@ export function branchRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const step = getStep(db, id);
     if (!step) return reply.code(404).send({ error: 'Step not found.' });
-    if (!canWrite(guideRole(db, req, step.guide_id))) {
+    if (!canEdit(guideAccess(db, req.user, step.guide_id))) {
       return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
     }
     if (step.kind !== 'decision') {
@@ -49,7 +49,7 @@ export function branchRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const step = getStep(db, id);
     if (!step) return reply.code(404).send({ error: 'Step not found.' });
-    if (!canWrite(guideRole(db, req, step.guide_id))) {
+    if (!canEdit(guideAccess(db, req.user, step.guide_id))) {
       return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
     }
     const body = req.body as { ids?: string[] };
@@ -63,7 +63,7 @@ export function branchRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const branch = getBranch(db, id);
     if (!branch) return reply.code(404).send({ error: 'Branch not found.' });
-    if (!canWrite(guideRole(db, req, branch.guide_id))) {
+    if (!canEdit(guideAccess(db, req.user, branch.guide_id))) {
       return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
     }
     const body = req.body as { label?: string; endsWith?: 'rejoin' | 'end' };
@@ -79,7 +79,7 @@ export function branchRoutes(app: FastifyInstance): void {
     const { id } = req.params as { id: string };
     const branch = getBranch(db, id);
     if (!branch) return reply.code(404).send({ error: 'Branch not found.' });
-    if (!canWrite(guideRole(db, req, branch.guide_id))) {
+    if (!canEdit(guideAccess(db, req.user, branch.guide_id))) {
       return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
     }
     deleteBranch(db, id);

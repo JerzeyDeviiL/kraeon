@@ -10,8 +10,9 @@ import { listSteps, getStep, createStep, updateStep, deleteStep } from '../../db
 import { listGuideBranches } from '../../db/repo/branches.js';
 import { findApiTokenUser, createApiToken, listApiTokens, revokeApiToken, sha256 } from '../../db/repo/capture.js';
 import { memberRole } from '../../db/repo/workspaces.js';
-import { renderGuideHtml, renderGuideMarkdown } from '../../../shared/exportHtml.js';
-import { guideAccess } from '../perm.js';
+import { renderGuideHtml, renderGuideMarkdown, sanitizeHtml } from '../../../shared/exportHtml.js';
+import { guideAccess, canWriteWorkspace } from '../perm.js';
+import { imageVisiblePublicly } from './public.js';
 import { enqueueWebhook } from '../../webhooks.js';
 import { openapiSpec } from '../openapi.js';
 
@@ -140,13 +141,13 @@ export function registerApiV1(app: FastifyInstance, db: DB): void {
     const steps = listSteps(db, id);
     if (q.format === 'markdown') {
       reply.header('Content-Type', 'text/markdown; charset=utf-8');
-      return renderGuideMarkdown({ guide: g, steps, branches: listGuideBranches(db, id) }, (s) => (s.image_id ? `/api/images/${s.image_id}?variant=flattened` : null));
+      return renderGuideMarkdown({ guide: g, steps, branches: listGuideBranches(db, id) }, (s) => (s.image_id && imageVisiblePublicly(db, s) ? `/api/images/${s.image_id}?variant=flattened` : null));
     }
     if (q.format === 'html') {
       reply.header('Content-Type', 'text/html; charset=utf-8');
       return renderGuideHtml(
         { guide: g, steps, branches: listGuideBranches(db, id) },
-        { mode: 'standalone', imageSrc: (s) => (s.image_id ? `/api/images/${s.image_id}?variant=flattened` : null) },
+        { mode: 'standalone', imageSrc: (s) => (s.image_id && imageVisiblePublicly(db, s) ? `/api/images/${s.image_id}?variant=flattened` : null) },
       );
     }
     return { guide: guideOut(g), steps: steps.map(stepOut), branches: listGuideBranches(db, id) };
@@ -167,8 +168,8 @@ export function registerApiV1(app: FastifyInstance, db: DB): void {
     if (!body.workspace_id || !body.title) return reply.code(400).send({ error: 'workspace_id and title required' });
     if (ctx.workspaceId && ctx.workspaceId !== body.workspace_id)
       return reply.code(403).send({ error: 'Token scoped to a different workspace' });
-    if (!memberRole(db, body.workspace_id, ctx.userId))
-      return reply.code(403).send({ error: 'Not a member of that workspace' });
+    if (!canWriteWorkspace(memberRole(db, body.workspace_id, ctx.userId)))
+      return reply.code(403).send({ error: 'Write role required in that workspace' });
     const g = createGuide(db, {
       workspaceId: body.workspace_id,
       title: body.title,
@@ -238,7 +239,7 @@ export function registerApiV1(app: FastifyInstance, db: DB): void {
       parentStepId: body.parent_step_id ?? null,
       branchKey: body.branch_key ?? null,
     });
-    if (body.body_html) updateStep(db, step.id, { body_html: body.body_html });
+    if (body.body_html) updateStep(db, step.id, { body_html: sanitizeHtml(body.body_html) });
     return reply.code(201).send({ step: stepOut(getStep(db, step.id)!) });
   });
 
@@ -250,6 +251,7 @@ export function registerApiV1(app: FastifyInstance, db: DB): void {
     if (!s || guideAccess(db, { id: ctx.userId } as never, s.guide_id) !== 'edit')
       return reply.code(404).send({ error: 'Not found' });
     const body = req.body as { title?: string; body_html?: string };
+    if (typeof body.body_html === 'string') body.body_html = sanitizeHtml(body.body_html);
     updateStep(db, id, body);
     return { step: stepOut(getStep(db, id)!) };
   });

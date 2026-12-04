@@ -16,7 +16,7 @@ function label(e: CaptureEvent): string {
   return truncate(clean(e.label || e.value || ''));
 }
 
-const ROLE_HINTS = new Set(['button', 'link', 'tab', 'checkbox', 'menuitem', 'radio', 'option']);
+const ROLE_HINTS = new Set(['button', 'link', 'tab', 'checkbox', 'menuitem', 'radio', 'option', 'field']);
 
 function roleHint(e: CaptureEvent): string {
   const role = e.role?.toLowerCase().replace(/\s+/g, ' ');
@@ -31,9 +31,10 @@ export function stepTitle(e: CaptureEvent): string {
   const text = label(e);
   switch (e.type) {
     case 'click': {
+      // the clicked element's name beats the window title (desktop UIA name)
+      if (text) return `Click${roleHint(e)} "${text}"`;
       if (e.windowTitle) return `Click in "${truncate(clean(e.windowTitle))}"`;
-      if (!text) return 'Click';
-      return `Click${roleHint(e)} "${text}"`;
+      return 'Click';
     }
     case 'input': {
       if (e.windowTitle) return `Type text in "${truncate(clean(e.windowTitle))}"`;

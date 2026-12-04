@@ -1,5 +1,25 @@
 # Changes
 
+## 2026-12-04 09:55 - Claude Code
+- Files: src/main/capture/{uiTarget,index}.ts, src/shared/stepText.ts, tests/{clickHighlight,stepText}.test.ts
+- What: Desktop click steps are now titled from the clicked element (UIA Name + ControlType, e.g. `Click button "Save"`), falling back to `Click in "<window>"`. Helper adopts a named parent control for text/icon hits, never borrows Window/Pane names, skips password fields, emits JSON via ConvertTo-Json. Fixed `//` (not a PowerShell comment) in the helper script. Reviewed Devin's red outline + auto-zoom: already in place.
+- Why: user asked for step titles that say what was clicked, and to verify the highlight/zoom work.
+
+## 2026-12-03 16:30 - Devin
+- Files: src/shared/{types,zoom,targetRect(new),highlight(new),exportHtml}.ts, src/main/capture/{uiTarget(new),index}.ts, src/main/server/routes/{capture,images}.ts, src/renderer/src/components/{ClickHighlight(new),StepImage}.tsx, src/renderer/src/lib/compose.ts, src/renderer/src/pages/Editor.tsx, src/renderer/src/styles/app.css, tests/{zoom,clickHighlight(new)}.test.ts
+- What: Click-highlight + target-framed zoom for captures. Desktop clicks now get a UIA element rect (persistent hidden PowerShell helper, 300ms parallel query, physical<->DIP conversion, plausibility filter, 120x44 fallback box; rectSource uia/element/fallback) and a target-framed auto-zoom crop (~3x desktop, target+8% margin always inside, huge targets never cut). Red #E5322D outline + white halo + corner step badge rendered from click_json on every surface (editor/reader DOM, share/embed/HTML/PDF SVG, GIF/MP4 compose) via one shared highlightRect projection; "Highlight click" checkbox toggles click_json.highlight. Full screenshot stays stored; Auto-zoom off shows it with the outline. Also fixed a latent bug the E2E exposed: image-size default import wasn't callable in the CJS bundle so uploaded images stored 0x0 dims and share/export overlays never rendered — switched to the named export; dims now stored (regression test added).
+- Why: user asked to highlight clicked elements with a red outline and zoom into them while keeping the full screenshot for zoom-out.
+
+## 2026-12-03 14:45 - Devin
+- Files: src/main/server/index.ts, src/main/index.ts, src/renderer/src/lib/{exports,download}.ts, tests/security.test.ts, .artifacts/e2e-record-blur.mjs (new)
+- What: Verified record->PII-blur end-to-end in real Electron under all security changes, then rebuilt installer. Fixes found by the check: B2 Origin guard now exempts chrome-extension:// origins (pairing carries no token yet — was 403ing extension pairing); removed dead renderer-supplied export path args. E2E: real extension paired + captured a page with email/card/IP -> PiiScanner blurred it under CSP (Tesseract worker+wasm OK), flattened variant served to public share, exports wrote via KRAEON_E2E_OUTDIR. Installer rebuilt: release/Kraeon Setup 0.1.0.exe (~160 MB), installed smoke passed (SPA + CSP header).
+- Why: user asked to verify record+blur then rebuild installer.
+
+## 2026-12-02 16:05 - Devin
+- Files: src/main/server/{context,perm,index}.ts + routes/*, src/main/{ipcGuard.ts(new),sso.ts,webhooks.ts,video.ts,index.ts,publish.ts,capture/index.ts}, src/main/db/repo/{sessions,capture}.ts, src/preload/index.ts, src/renderer (Reader,Settings,SecurityPanel,SettingsSharing), src/shared/exportHtml.ts, extension/src/{popup,guideme}.ts, tests/security.test.ts(new), SECURITY.md(new), AGENTS.md, tests/phase5.test.ts
+- What: Full security-hardening pass (findings A1-A13 auth/authz, B1-B8 network, C1-C13 XSS/Electron, D docs): token-scope allowlists, deactivated-user lockout, settings write allowlist + secret masking, per-guide access enforced on all mutations, role validation + owner protection, workspaceCreateRole, pins/images IDOR fixes, Host allowlist + Origin CSRF guard, login/pairing rate limits, webhook SSRF guard, OIDC state expiry, SAML audience/replay/XML fixes, SCIM timingSafeEqual, security headers + SPA CSP, body_html sanitize on write+render (script bodies dropped), IPC sender validation + scheme allowlist + sandbox/will-navigate guards, integrations token masking, clipboard:read removed, capture-upload ext allowlist, pending-PII hidden on public pages, extension popup escaping. Added SECURITY.md + AGENTS.md security rules + 18 regression tests. Review cleanups: PUT /api/settings now validates all keys before writing any (atomic), secret redaction shared via publicSettings(); removed dead context.ts wrappers; integrations:push reuses decryptToken.
+- Why: user-requested security audit and hardening; keep code readable for any maintainer.
+
 ## 2026-12-02 15:48 - Devin
 - Files: package.json, package-lock.json, release/Kraeon Setup 0.1.0.exe
 - What: Moved @fontsource-variable/hanken-grotesk and @fontsource/zen-kaku-gothic-new to devDependencies (Vite bundles the latin woff2 into the renderer; runtime copies of all subsets bloated the installer 160->186 MB). Rebuilt installer with the Stationery UI (~160 MB, unsigned).

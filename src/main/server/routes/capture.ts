@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import imageSize from 'image-size';
+import { imageSize } from 'image-size';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   createApiToken,
@@ -21,7 +21,8 @@ import { createStep, getStep } from '../../db/repo/steps.js';
 import { createImage } from '../../db/repo/images.js';
 import { memberRole } from '../../db/repo/workspaces.js';
 import { getSetting } from '../../db/repo/settings.js';
-import { canWrite } from '../context.js';
+import { canEdit, canWriteWorkspace, guideAccess } from '../perm.js';
+import { EXT_MIME } from './images.js';
 import { stepTitle } from '../../../shared/stepText.js';
 import { clickImagePoint, computeZoom } from '../../../shared/zoom.js';
 import type { CaptureEvent } from '../../../shared/types.js';
@@ -66,7 +67,7 @@ export function captureRoutes(app: FastifyInstance): void {
     if (!body.workspaceId || (!body.guideId && !body.title?.trim())) {
       return reply.code(400).send({ error: 'workspaceId plus guideId or title are required.' });
     }
-    if (!canWrite(memberRole(db, body.workspaceId, req.user!.id))) {
+    if (!canWriteWorkspace(memberRole(db, body.workspaceId, req.user!.id))) {
       return reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
     }
 
@@ -81,6 +82,10 @@ export function captureRoutes(app: FastifyInstance): void {
       createdGuide = true;
     } else if (!getGuide(db, guideId) || getGuide(db, guideId)!.workspace_id !== body.workspaceId) {
       return reply.code(404).send({ error: 'Guide not found in this workspace.' });
+    }
+    // per-guide 'view' overrides must block capture into that guide too
+    if (guideAccess(db, req.user, guideId) !== 'edit') {
+      return reply.code(403).send({ error: 'Your access to this guide is read-only.' });
     }
     const session = createCaptureSession(db, {
       workspaceId: body.workspaceId,
@@ -112,8 +117,9 @@ export function captureRoutes(app: FastifyInstance): void {
       void reply.code(404).send({ error: 'Capture session not found.' });
       return null;
     }
-    if (!canWrite(memberRole(db, s.workspace_id, req.user!.id))) {
-      void reply.code(403).send({ error: 'Your role in this workspace is read-only.' });
+    // guideAccess is authoritative: workspace role AND per-guide overrides
+    if (!canEdit(guideAccess(db, req.user, s.guide_id))) {
+      void reply.code(403).send({ error: 'Your access to this guide is read-only.' });
       return null;
     }
     return s;
@@ -183,7 +189,10 @@ export function captureRoutes(app: FastifyInstance): void {
     }
 
     const buf = await file.toBuffer();
-    const ext = (extname(file.filename ?? '') || '.png').toLowerCase();
+    // same allowlist as /api/images — the client filename must not choose
+    // an arbitrary type to store under data/images
+    const rawExt = (extname(file.filename ?? '') || '.png').toLowerCase();
+    const ext = EXT_MIME[rawExt] ? rawExt : '.png';
     let imgW = 0;
     let imgH = 0;
     try {
@@ -215,12 +224,28 @@ export function captureRoutes(app: FastifyInstance): void {
       vw: event.vw,
       vh: event.vh,
       dpr,
+      // target rect origin (same viewport space as x/y) when the event carries one
+      ...(event.rect ? { rx: event.rect.x, ry: event.rect.y } : {}),
+      ...(event.rect
+        ? { rectSource: event.rectSource ?? ('element' as const) }
+        : {}),
     };
     const autoZoom = getSetting(db, 'capture.autoZoom') !== '0';
     // Fraction-based projection: image px = (x/vw)*imgW — robust when the
     // reported dpr differs from the actual capture scale (OS display scaling).
     const ip = clickImagePoint({ x: event.x, y: event.y, vw: event.vw, vh: event.vh }, imgW, imgH);
-    const zoom = autoZoom && imgW && imgH ? computeZoom(imgW, imgH, ip.x, ip.y) : null;
+    // target-framed zoom: center on the target center, size driven by target
+    let center = ip;
+    let targetW = 0;
+    let targetH = 0;
+    if (event.rect && imgW && imgH) {
+      const fx = (vx: number) => (vx / event.vw) * imgW;
+      const fy = (vy: number) => (vy / event.vh) * imgH;
+      targetW = (event.rect.w / event.vw) * imgW;
+      targetH = (event.rect.h / event.vh) * imgH;
+      center = { x: fx(event.rect.x + event.rect.w / 2), y: fy(event.rect.y + event.rect.h / 2) };
+    }
+    const zoom = autoZoom && imgW && imgH ? computeZoom(imgW, imgH, center.x, center.y, targetW, targetH) : null;
 
     const step = createStep(db, {
       guideId: s.guide_id,
@@ -260,6 +285,24 @@ export function captureRoutes(app: FastifyInstance): void {
   });
 }
 
+// Pairing brute-force guard: codes are 6 digits, so cap failures globally and
+// per address — 10 misses in a rolling minute locks the endpoint for 60s.
+const pairFails = new Map<string, number[]>();
+const PAIR_MAX_FAILS = 10;
+const PAIR_WINDOW_MS = 60_000;
+
+function pairAllowed(key: string): boolean {
+  const now = Date.now();
+  const list = (pairFails.get(key) ?? []).filter((t) => now - t < PAIR_WINDOW_MS);
+  pairFails.set(key, list);
+  return list.length < PAIR_MAX_FAILS;
+}
+function pairFailed(key: string): void {
+  const list = pairFails.get(key) ?? [];
+  list.push(Date.now());
+  pairFails.set(key, list);
+}
+
 /** Public (unauthenticated) capture routes — registered outside the auth scope. */
 export function capturePublicRoutes(app: FastifyInstance): void {
   const db = app.db;
@@ -268,8 +311,13 @@ export function capturePublicRoutes(app: FastifyInstance): void {
     if (!body.code || !/^\d{6}$/.test(body.code)) {
       return reply.code(400).send({ error: 'A 6-digit pairing code is required.' });
     }
+    if (!pairAllowed('global') || !pairAllowed(`ip:${req.ip}`)) {
+      return reply.code(429).send({ error: 'Too many failed attempts. Try again in a minute.' });
+    }
     const userId = redeemPairingCode(db, body.code);
     if (!userId) {
+      pairFailed('global');
+      pairFailed(`ip:${req.ip}`);
       return reply.code(401).send({ error: 'Pairing code is invalid or expired.' });
     }
     const rawToken = `krc_${randomBytes(24).toString('base64url')}`;

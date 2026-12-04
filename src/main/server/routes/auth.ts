@@ -3,7 +3,7 @@ import { hashPassword, verifyPassword } from '../../security.js';
 import { createUser, findUserByEmail, userCount } from '../../db/repo/users.js';
 import { createSession, deleteSession } from '../../db/repo/sessions.js';
 import { createOrg, createWorkspace, listWorkspaces } from '../../db/repo/workspaces.js';
-import { extractToken } from '../context.js';
+import { extractToken, setSessionCookie } from '../context.js';
 import { audit } from '../../audit.js';
 import { ssoConfig } from '../../sso.js';
 
@@ -15,6 +15,25 @@ export const LOGIN_LOCKOUT_MS = 60_000;
 export function loginAllowed(email: string): boolean {
   const a = attempts.get(email);
   return !a || Date.now() > a.lockedUntil;
+}
+
+// Per-IP throttle: stops distributed password spraying that per-email
+// counters miss. 30 failures/min/IP is generous for humans, fatal for bots.
+const ipFails = new Map<string, number[]>();
+const IP_MAX_FAILS = 30;
+const IP_WINDOW_MS = 60_000;
+
+export function ipLoginAllowed(ip: string): boolean {
+  const now = Date.now();
+  const list = (ipFails.get(ip) ?? []).filter((t) => now - t < IP_WINDOW_MS);
+  ipFails.set(ip, list);
+  return list.length < IP_MAX_FAILS;
+}
+
+export function ipLoginFailed(ip: string): void {
+  const list = ipFails.get(ip) ?? [];
+  list.push(Date.now());
+  ipFails.set(ip, list);
 }
 
 export function loginFailed(email: string): void {
@@ -60,13 +79,16 @@ export function authRoutes(app: FastifyInstance): void {
       ownerUserId: user.id,
     });
     const token = createSession(db, user.id);
-    reply.setCookie('kraeon', token, { path: '/', httpOnly: true, sameSite: 'lax', secure: req.protocol === 'https' });
+    setSessionCookie(reply, req, token);
     return { token, user };
   });
 
   app.post('/api/auth/login', async (req, reply) => {
     const body = req.body as { email?: string; password?: string };
     const email = (body.email ?? '').toLowerCase();
+    if (!ipLoginAllowed(req.ip)) {
+      return reply.code(429).send({ error: 'Too many failed attempts. Try again in a minute.' });
+    }
     if (email && !loginAllowed(email)) {
       return reply.code(429).send({ error: 'Too many failed attempts. Try again in a minute.' });
     }
@@ -79,6 +101,7 @@ export function authRoutes(app: FastifyInstance): void {
       return reply.code(403).send({ error: 'This organization requires SSO. Use the sign-in button below.' });
     }
     if (!found || deactivated || !body.password || !verifyPassword(body.password, found.password_hash)) {
+      ipLoginFailed(req.ip);
       if (email) loginFailed(email);
       if (found) audit(db, found.id, 'auth.login_failed', 'user', found.id);
       return reply.code(401).send({ error: 'Email or password is incorrect.' });
@@ -87,7 +110,7 @@ export function authRoutes(app: FastifyInstance): void {
     audit(db, found.id, 'auth.login', 'user', found.id);
     const token = createSession(db, found.id);
     const { password_hash: _ph, ...user } = found;
-    reply.setCookie('kraeon', token, { path: '/', httpOnly: true, sameSite: 'lax', secure: req.protocol === 'https' });
+    setSessionCookie(reply, req, token);
     return { token, user };
   });
 
@@ -101,6 +124,10 @@ export function authRoutes(app: FastifyInstance): void {
 
   app.get('/api/me', async (req, reply) => {
     if (!req.user) return reply.code(401).send({ error: 'Not signed in.' });
+    // /api/me lives outside the authed scope; v1 tokens must not see user identity here
+    if (req.authScope !== 'session' && req.authScope !== 'capture') {
+      return reply.code(403).send({ error: 'This token cannot call that endpoint.' });
+    }
     return { user: req.user, workspaces: listWorkspaces(db, req.user.id) };
   });
 }

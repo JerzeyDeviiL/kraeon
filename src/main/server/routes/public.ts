@@ -12,8 +12,7 @@ import { getGuide } from '../../db/repo/guides.js';
 import { listSteps } from '../../db/repo/steps.js';
 import { listGuideBranches } from '../../db/repo/branches.js';
 import { getImage } from '../../db/repo/images.js';
-import { memberRole } from '../../db/repo/workspaces.js';
-import { guidePublic, analyticsEnabled } from '../perm.js';
+import { guidePublic, analyticsEnabled, guideAccess } from '../perm.js';
 import { enqueueWebhook } from '../../webhooks.js';
 
 let fontB64: string | null = null;
@@ -37,16 +36,33 @@ function guideByToken(db: DB, token: string): Guide | null {
   return g;
 }
 
-/** Image for a step on the public surface: flattened variant wins when it exists. */
-function stepImage(db: DB, step: Step): Image | null {
-  if (!step.image_id) return null;
-  const flat = db
+function flattenedOf(db: DB, imageId: string): Image | undefined {
+  return db
     .prepare('SELECT * FROM images WHERE original_image_id = ? ORDER BY created_at DESC LIMIT 1')
-    .get(step.image_id) as Image | undefined;
-  return flat ?? getImage(db, step.image_id);
+    .get(imageId) as Image | undefined;
 }
 
-function buildHtml(db: DB, dataDir: string, guide: Guide, token: string, base: string): { html: string; nonce: string } {
+/** True when a step's image may appear on a public/unauthenticated-flavored
+ *  surface: a pending PII scan with no flattened render yet means NO image —
+ *  the original must never leak before the scan finishes. */
+export function imageVisiblePublicly(db: DB, step: Step): boolean {
+  return !(step.pii_status === 'pending' && step.image_id && !flattenedOf(db, step.image_id));
+}
+
+/** Image for a step on the public surface: flattened variant wins when it exists. */
+function stepImage(db: DB, step: Step): Image | null {
+  if (!step.image_id || !imageVisiblePublicly(db, step)) return null;
+  return flattenedOf(db, step.image_id) ?? getImage(db, step.image_id) ?? null;
+}
+
+function buildHtml(
+  db: DB,
+  dataDir: string,
+  guide: Guide,
+  token: string,
+  base: string,
+  imageSrc?: (s: Step) => string | null,
+): { html: string; nonce: string } {
   const steps = listSteps(db, guide.id);
   const branches = listGuideBranches(db, guide.id);
   const dims = new Map<string, { w: number; h: number }>();
@@ -58,7 +74,7 @@ function buildHtml(db: DB, dataDir: string, guide: Guide, token: string, base: s
     { guide, steps, branches },
     {
       mode: 'web',
-      imageSrc: (s: Step) => (stepImage(db, s) ? `${base}/img/${s.id}` : null),
+      imageSrc: imageSrc ?? ((s: Step) => (stepImage(db, s) ? `${base}/img/${s.id}` : null)),
       imgDims: (s: Step) => dims.get(s.id) ?? null,
     } as never,
   );
@@ -145,12 +161,17 @@ export function registerPublicRoutes(app: FastifyInstance, db: DB): void {
   app.get('/embed/:token/img/:stepId', serveImg);
 
   // Workspace-visibility share page for signed-in members (same renderer).
+  // The :token segment is actually the guide id (kept for URL compatibility).
   app.get('/s/:token/workspace', async (req: FastifyRequest, reply: FastifyReply) => {
-    const { token } = req.params as { token: string };
-    const guide = getGuide(db, token); // token doubles as guide id here
-    if (!guide || !req.user || !memberRole(db, guide.workspace_id, req.user.id))
+    const { token: guideId } = req.params as { token: string };
+    const guide = getGuide(db, guideId);
+    if (!guide || !guideAccess(db, req.user, guideId))
       return reply.code(404).send({ error: 'Not found' });
-    const { html, nonce } = buildHtml(db, dataDir, guide, token, `/s/${token}`);
+    // images go through the authenticated /api/images route (flattened wins)
+    const { html, nonce } = buildHtml(db, dataDir, guide, guideId, `/s/${guideId}`, (s) => {
+      const img = stepImage(db, s);
+      return img ? `/api/images/${img.id}` : null;
+    });
     setSecurityHeaders(reply, nonce, false);
     return reply.type('text/html').send(html);
   });
@@ -201,7 +222,7 @@ export function tourPayload(db: DB, guide: Guide, imageUrl: (s: Step) => string)
       url: s.url ?? '',
       branch_key: s.branch_key ?? null,
       parent_step_id: s.parent_step_id ?? null,
-      image_url: s.image_id ? imageUrl(s) : null,
+      image_url: s.image_id && imageVisiblePublicly(db, s) ? imageUrl(s) : null,
     })),
   };
 }

@@ -49,7 +49,11 @@ export function findApiTokenUser(
   rawToken: string,
 ): { userId: string; scopes: string; tokenId: string } | null {
   const row = db
-    .prepare('SELECT id, user_id, scopes FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL')
+    .prepare(
+      `SELECT t.id, t.user_id, t.scopes FROM api_tokens t
+       JOIN users u ON u.id = t.user_id
+       WHERE t.token_hash = ? AND t.revoked_at IS NULL AND u.deactivated_at IS NULL`,
+    )
     .get(sha256(rawToken)) as { id: string; user_id: string; scopes: string } | undefined;
   if (!row) return null;
   db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(now(), row.id);

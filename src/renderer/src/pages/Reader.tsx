@@ -10,6 +10,7 @@ import { useAuth } from '../api/hooks';
 import { TitleBlock } from '../components/TitleBlock';
 import { StepCallout, RevisionMark } from '../components/StepCallout';
 import { StepImage } from '../components/StepImage';
+import { sanitizeHtml } from '../../../shared/exportHtml.js';
 
 // Clean "step-by-step written guide" output view (measure 65-75ch).
 export function ReaderPage() {
@@ -126,7 +127,7 @@ export function ReaderPage() {
               alt={s.title}
             />
           )}
-          <div className="prose" dangerouslySetInnerHTML={{ __html: s.body_html }} />
+          <div className="prose" dangerouslySetInnerHTML={{ __html: sanitizeHtml(s.body_html) }} />
           {s.kind === 'decision' && decisionBranches.length > 0 && (
             <div className="decision-block">
               <div className="decision-choices" role="group" aria-label="Choose a path">

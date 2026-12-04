@@ -152,6 +152,7 @@ export function registerScimRoutes(app: FastifyInstance, db: DB): void {
       if (path === 'active' || (path === '' && typeof val === 'object' && val && 'active' in val)) {
         const active = typeof val === 'boolean' ? val : (val as Record<string, unknown>).active !== false;
         db.prepare('UPDATE users SET deactivated_at = ? WHERE id = ?').run(active ? null : new Date().toISOString(), id);
+        if (!active) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
         audit(db, null, active ? 'scim.user_activated' : 'scim.user_deactivated', 'user', id);
       }
       if (path === 'displayname' || path === 'name.formatted') {
@@ -169,6 +170,7 @@ export function registerScimRoutes(app: FastifyInstance, db: DB): void {
     if (!(await scimAuth(db, req, reply))) return;
     const { id } = req.params as { id: string };
     db.prepare('UPDATE users SET deactivated_at = ? WHERE id = ?').run(new Date().toISOString(), id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
     audit(db, null, 'scim.user_deleted', 'user', id);
     reply.code(204).send();
   });

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ClickData } from '../../../shared/types';
 import { markerPos, type ZoomCrop } from '../../../shared/zoom';
+import { highlightRect, highlightBadge } from '../../../shared/highlight';
 import {
   ANNOTATION_COLORS,
   type Annotation,
@@ -8,6 +9,7 @@ import {
 } from '../../../shared/annotations';
 import { imageUrl } from '../api/client';
 import { ClickMarker } from './ClickMarker';
+import { ClickHighlight } from './ClickHighlight';
 
 const PRIVACY = new Set(['blur', 'redact']); // baked into flattened variant, not overlaid
 
@@ -52,6 +54,15 @@ export function StepImage({
       ? { x: cropPx.x / dims.w, y: cropPx.y / dims.h, w: cropPx.w / dims.w, h: cropPx.h / dims.h }
       : { x: 0, y: 0, w: 1, h: 1 });
   const shown = annotations.filter((a) => !PRIVACY.has(a.type));
+  // target-rect clicks get the red outline + badge instead of the point marker
+  const hl = click && dims ? highlightRect(click, dims.w, dims.h, cropPx) : null;
+  const hlBadge = hl ? highlightBadge(hl) : null;
+  const marker = click && !hl ? (
+    <ClickMarker click={click} number={number} sub={sub} pos={zoomed && dims ? markerPos(click, dims.w, dims.h, cropPx) : undefined} />
+  ) : null;
+  const highlight = hl && hlBadge ? (
+    <ClickHighlight rect={hl} badge={hlBadge} number={number} sub={sub} />
+  ) : null;
 
   return (
     <div className={zoomed ? 'shot shot-zoomed' : 'shot'}>
@@ -80,14 +91,8 @@ export function StepImage({
             }}
           />
           <AnnotationOverlay annotations={shown} view={view} />
-          {click && (
-            <ClickMarker
-              click={click}
-              number={number}
-              sub={sub}
-              pos={markerPos(click, dims!.w, dims!.h, cropPx)}
-            />
-          )}
+          {marker}
+          {highlight}
         </div>
       ) : (
         <div style={{ position: 'relative', display: 'inline-block', maxWidth: '100%' }}>
@@ -106,7 +111,8 @@ export function StepImage({
           setDims({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
         }
       />
-      {click && !zoomed && <ClickMarker click={click} number={number} sub={sub} />}
+      {!zoomed && marker}
+      {!zoomed && highlight}
     </div>
   );
 }

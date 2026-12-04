@@ -40,3 +40,13 @@ Local accounts (scrypt via node:crypto), session tokens (Bearer header for API, 
 - Packaged extension is at `resources/extension`; Capture page offers "Open extension folder" (Electron) and `/api/extension.zip` download.
 - License is AGPL-3.0-or-later, copyright Wolfloop Technology (LICENSE, TRADEMARKS.md, THIRD_PARTY_NOTICES.txt at repo root; `npm run notices` regenerates notices).
 (Keep this list accurate as scripts are added.)
+
+## Code clarity and security rules
+- Every API route declares its auth requirement via the shared helpers in `src/main/server/perm.ts` (`requireSession`-style guards, `guideAccess`, `canEdit`, `canWriteWorkspace`, `isOrgAdmin`, role validators). Never hand-roll a weaker check.
+- Token scopes are enforced centrally in `src/main/server/context.ts` (`requireAuth` + the capture-token allowlist). New internal routes are session-only by default; adding a route the extension needs means extending `CAPTURE_TOKEN_*` deliberately.
+- Never trust renderer-supplied paths or URLs in IPC: register handlers through `src/main/ipcGuard.ts` (`ipcHandle`/`ipcOn`) and validate schemes/paths in main.
+- Sanitize stored HTML on write (`sanitizeHtml` from `src/shared/exportHtml.ts`) and again at render; never inject unsanitized `body_html`.
+- Validate enum values (roles, kinds, statuses) at the boundary; store only known values.
+- Never return secrets to clients (tokens, hashes, client secrets); mask or omit them and expose `*_set` flags instead.
+- Keep functions small with names that say what they check; comments explain *why* a security check exists, not what it does.
+- See `SECURITY.md` for the threat model, token scopes, and known limitations.

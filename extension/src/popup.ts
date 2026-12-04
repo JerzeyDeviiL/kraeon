@@ -17,6 +17,17 @@ interface Step {
   title: string;
 }
 
+// Build <option> nodes with textContent — server data must never be parsed as HTML.
+function fillOptions(sel: HTMLSelectElement, opts: { value: string; label: string }[]): void {
+  sel.textContent = '';
+  for (const o of opts) {
+    const el = document.createElement('option');
+    el.value = o.value;
+    el.textContent = o.label;
+    sel.appendChild(el);
+  }
+}
+
 let serverUrl = localStorage.getItem('kraeon.serverUrl') ?? 'http://127.0.0.1:47821';
 let token = localStorage.getItem('kraeon.token') ?? '';
 
@@ -50,9 +61,7 @@ async function render(): Promise<void> {
   show('idle-view');
   try {
     const me = await api<{ workspaces: Workspace[] }>('/api/me');
-    select('ws').innerHTML = me.workspaces
-      .map((w) => `<option value="${w.id}">${w.name}</option>`)
-      .join('');
+    fillOptions(select('ws'), me.workspaces.map((w) => ({ value: w.id, label: w.name })));
     await loadGuides();
   } catch {
     // server unreachable or token revoked -> re-pair
@@ -67,7 +76,7 @@ async function render(): Promise<void> {
 async function loadGuides(): Promise<void> {
   const wid = select('ws').value;
   const { guides } = await api<{ guides: Guide[] }>(`/api/guides?workspace_id=${wid}`);
-  select('guide').innerHTML = guides.map((g) => `<option value="${g.id}">${g.title}</option>`).join('');
+  fillOptions(select('guide'), guides.map((g) => ({ value: g.id, label: g.title })));
   await loadInsertPositions();
   await renderGuideMe(guides);
 }
@@ -133,13 +142,14 @@ async function launchTour(guideId: string, mode: 'walk' | 'run'): Promise<void> 
 async function loadInsertPositions(): Promise<void> {
   const gid = select('guide').value;
   if (!gid) {
-    select('insert').innerHTML = '<option value="">At the end</option>';
+    fillOptions(select('insert'), [{ value: '', label: 'At the end' }]);
     return;
   }
   const { steps } = await api<{ steps: Step[] }>(`/api/guides/${gid}/steps`);
-  select('insert').innerHTML =
-    '<option value="">At the end</option>' +
-    steps.map((s, i) => `<option value="${s.id}">After step ${i + 1}${s.title ? ` — ${s.title}` : ''}</option>`).join('');
+  fillOptions(select('insert'), [
+    { value: '', label: 'At the end' },
+    ...steps.map((s, i) => ({ value: s.id, label: `After step ${i + 1}${s.title ? ` — ${s.title}` : ''}` })),
+  ]);
 }
 
 // ---- pairing ----

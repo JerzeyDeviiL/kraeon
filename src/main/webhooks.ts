@@ -1,6 +1,8 @@
 // Webhook dispatch: persisted queue (survives restart), HMAC-SHA256 signature,
 // exponential backoff retries. Delivery log lives in webhook_deliveries.
 import { createHmac, randomUUID } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import type { DB } from './db/index.js';
 
 export const WEBHOOK_EVENTS = [
@@ -44,6 +46,55 @@ export function signPayload(secret: string, timestamp: string, body: string): st
   return 'sha256=' + createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
 }
 
+// ---- SSRF guard ----
+// Webhook targets are user-supplied URLs; refuse anything that resolves to a
+// non-public address. Private LAN ranges stay allowed (self-hosted receivers).
+
+function isBlockedAddress(ip: string): boolean {
+  // IPv4-mapped IPv6 (::ffff:127.0.0.1) — judge by the embedded v4 part
+  if (isIP(ip) === 6 && ip.includes('.')) ip = ip.slice(ip.lastIndexOf(':') + 1);
+  if (isIP(ip) === 4) {
+    const [a, b] = ip.split('.').map(Number);
+    return (
+      a === 0 || // unspecified
+      a === 127 || // loopback
+      (a === 169 && b === 254) || // link-local
+      a >= 224 // multicast 224-239, reserved/broadcast 240-255
+    );
+  }
+  if (isIP(ip) === 6) {
+    if (ip === '::' || ip === '::1') return true; // unspecified / loopback
+    const first = parseInt(ip.split(':')[0] || '0', 16);
+    if ((first & 0xff00) === 0xff00) return true; // multicast ff00::/8
+    if ((first & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
+    return false;
+  }
+  return true; // not an IP literal — shouldn't happen post-lookup
+}
+
+/** True when the URL is http(s) and every resolved address is public. */
+export async function webhookUrlAllowed(raw: string): Promise<boolean> {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+  const host = u.hostname;
+  let addrs: string[];
+  if (isIP(host)) {
+    addrs = [host];
+  } else {
+    try {
+      addrs = (await lookup(host, { all: true })).map((r) => r.address);
+    } catch {
+      return false;
+    }
+  }
+  return addrs.length > 0 && addrs.every((a) => !isBlockedAddress(a));
+}
+
 async function deliver(
   db: DB,
   row: { id: string; webhook_id: string; payload_json: string },
@@ -64,10 +115,14 @@ async function deliver(
   };
   if (hook.secret) headers['X-Kraeon-Signature'] = signPayload(hook.secret, ts, row.payload_json);
   try {
+    // re-check at delivery time (DNS may have changed since registration)
+    // and never follow redirects — a public URL could bounce to an internal one
+    if (!(await webhookUrlAllowed(hook.url))) throw new Error('Webhook URL resolves to a blocked address');
     const res = await fetchImpl(hook.url, {
       method: 'POST',
       headers,
       body: row.payload_json,
+      redirect: 'manual',
       signal: AbortSignal.timeout(10_000),
     });
     if (res.ok) {

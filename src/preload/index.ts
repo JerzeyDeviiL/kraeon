@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, shell } from 'electron';
+import { contextBridge, ipcRenderer } from 'electron';
 
 // window.kraeon exposes ONLY native capabilities. The renderer must remain
 // fully functional in a plain browser where this is undefined.
@@ -7,7 +7,8 @@ const api = {
   serverUrl: (): Promise<string> => ipcRenderer.invoke('kraeon:serverUrl'),
   versions: (): Promise<{ electron: string; node: string; chrome: string }> =>
     ipcRenderer.invoke('kraeon:versions'),
-  openExternal: (url: string): Promise<void> => shell.openExternal(url),
+  openExternal: (url: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke('kraeon:openExternal', url),
 
   // Desktop capture (native only)
   capture: {
@@ -53,28 +54,26 @@ const api = {
     html: string,
     suggestedName: string,
     pageSize?: string,
-    destPath?: string,
   ): Promise<{ ok: boolean; cancelled?: boolean; path?: string }> =>
-    ipcRenderer.invoke('export:pdf', html, suggestedName, pageSize, destPath),
+    ipcRenderer.invoke('export:pdf', html, suggestedName, pageSize),
   saveFile: (
     suggestedName: string,
     data: Uint8Array,
     filterName: string,
     ext: string,
-    destPath?: string,
   ): Promise<{ ok: boolean; cancelled?: boolean; path?: string }> =>
-    ipcRenderer.invoke('export:saveFile', suggestedName, data, filterName, ext, destPath),
+    ipcRenderer.invoke('export:saveFile', suggestedName, data, filterName, ext),
 
   teamInfo: (): Promise<{ enabled: boolean; lanUrls: string[]; port: number }> =>
     ipcRenderer.invoke('team:info'),
   integrationSave: (provider: string, blob: Record<string, string>): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('integrations:save', provider, blob),
-  integrationLoad: (provider: string): Promise<Record<string, string> | null> =>
+  integrationLoad: (provider: string): Promise<Record<string, unknown> | null> =>
     ipcRenderer.invoke('integrations:load', provider),
   integrationPush: (guideId: string, provider: string): Promise<{ ok: boolean; url?: string; error?: string }> =>
     ipcRenderer.invoke('integrations:push', guideId, provider),
-  publishFolder: (workspaceId: string, destDir?: string): Promise<{ ok: boolean; cancelled?: boolean; dir?: string; pages?: number; images?: number }> =>
-    ipcRenderer.invoke('publish:folder', workspaceId, destDir),
+  publishFolder: (workspaceId: string): Promise<{ ok: boolean; cancelled?: boolean; dir?: string; pages?: number; images?: number }> =>
+    ipcRenderer.invoke('publish:folder', workspaceId),
 
   extensionDir: (): Promise<string | null> => ipcRenderer.invoke('kraeon:extensionDir'),
   openExtensionDir: (): Promise<{ ok: boolean; error?: string }> =>
@@ -82,9 +81,6 @@ const api = {
 
   clipboardWrite: (html: string, text: string): Promise<void> =>
     ipcRenderer.invoke('clipboard:write', html, text),
-  clipboardRead: (): Promise<{ html: string; text: string }> =>
-    ipcRenderer.invoke('clipboard:read'),
-
   videoHudAction: (action: string): void => {
     ipcRenderer.send('video-hud:action', action);
   },

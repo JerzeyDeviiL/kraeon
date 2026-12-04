@@ -1,11 +1,9 @@
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import type { DB } from '../db/index.js';
-import type { User, WorkspaceRole } from '../../shared/types.js';
+import type { User } from '../../shared/types.js';
 import { findSessionUser } from '../db/repo/sessions.js';
 import { findApiTokenUser } from '../db/repo/capture.js';
 import { findUserById } from '../db/repo/users.js';
-import { memberRole } from '../db/repo/workspaces.js';
-import { getGuide } from '../db/repo/guides.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -15,7 +13,7 @@ declare module 'fastify' {
   interface FastifyRequest {
     user: User | null;
     sessionToken: string | null;
-    /** 'session' | 'capture' (api token) | null */
+    /** 'session' | api-token scopes ('capture', 'v1:read', 'v1:write') | null */
     authScope: string | null;
     db: DB;
     dataDir: string;
@@ -30,8 +28,11 @@ export function extractToken(req: FastifyRequest): string | null {
     const match = /(?:^|;\s*)kraeon=([^;]+)/.exec(cookie);
     if (match) return decodeURIComponent(match[1]);
   }
-  const q = (req.query as Record<string, unknown>)?.token;
-  if (typeof q === 'string' && q) return q;
+  // ?token= exists for <img>/<video> URLs — GET only, never for writes.
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const q = (req.query as Record<string, unknown>)?.token;
+    if (typeof q === 'string' && q) return q;
+  }
   return null;
 }
 
@@ -43,8 +44,8 @@ export function authenticate(db: DB, req: FastifyRequest): User | null {
   if (user) {
     req.authScope = 'session';
   } else if (token) {
-    // API token (e.g. browser extension capture token)
-    const api = findApiTokenUser(db, token);
+    // API token (browser-extension capture token or /api/v1 token)
+    const api = findApiTokenUser(db, token); // JOIN already excludes deactivated users
     if (api) {
       user = findUserById(db, api.userId);
       req.authScope = api.scopes;
@@ -54,19 +55,49 @@ export function authenticate(db: DB, req: FastifyRequest): User | null {
   return user;
 }
 
+// Capture tokens (issued to the browser extension via pairing) may call only
+// the routes the extension actually uses. Everything else needs a session.
+// routeOptions.url is the registered pattern (e.g. '/api/capture/sessions/:id/steps').
+const CAPTURE_TOKEN_GETS = new Set([
+  '/api/me',
+  '/api/guides',
+  '/api/guides/:id/steps',
+  '/api/guides/:id/tour',
+  '/api/pins',
+]);
+const CAPTURE_TOKEN_POSTS = new Set(['/api/pins']);
+
+function captureTokenAllowed(req: FastifyRequest): boolean {
+  const url = req.routeOptions?.url ?? '';
+  // session lifecycle: list/create/get/control/steps under /api/capture/sessions*
+  if (url.startsWith('/api/capture/sessions')) return true;
+  if (req.method === 'GET' || req.method === 'HEAD') return CAPTURE_TOKEN_GETS.has(url);
+  if (req.method === 'POST') return CAPTURE_TOKEN_POSTS.has(url);
+  return false;
+}
+
 export async function requireAuth(req: FastifyRequest, reply: FastifyReply): Promise<void> {
   if (!req.user) {
     await reply.code(401).send({ error: 'Not signed in. Sign in and try again.' });
+    return;
   }
+  if (req.authScope === 'session') return;
+  if (req.authScope === 'capture') {
+    if (captureTokenAllowed(req)) return;
+    await reply.code(403).send({ error: 'This token cannot call that endpoint.' });
+    return;
+  }
+  // v1:* tokens belong to /api/v1 only
+  await reply.code(403).send({ error: 'This token cannot call that endpoint.' });
 }
 
-/** Resolve the caller's role in the workspace that owns this guide. */
-export function guideRole(db: DB, req: FastifyRequest, guideId: string): WorkspaceRole | null {
-  const guide = getGuide(db, guideId);
-  if (!guide || !req.user) return null;
-  return memberRole(db, guide.workspace_id, req.user.id);
+/** Session-cookie writer shared by every login/invite path (Secure on https). */
+export function setSessionCookie(reply: FastifyReply, req: FastifyRequest, token: string): void {
+  reply.setCookie('kraeon', token, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: req.protocol === 'https',
+  });
 }
 
-export function canWrite(role: WorkspaceRole | null): boolean {
-  return role === 'admin' || role === 'editor';
-}
