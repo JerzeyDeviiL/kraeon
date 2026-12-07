@@ -112,6 +112,20 @@ describe('exportHtml', () => {
     expect(html).toMatch(/class="click-cursor" transform="translate\(140 75\)/);
   });
 
+  it('live-feed capture with the real pointer gets no drawn cursor', () => {
+    const step = mkStep({
+      id: 'z2',
+      image_id: 'img',
+      click_json: JSON.stringify({ x: 740, y: 375, w: 80, h: 30, rx: 700, ry: 360, vw: 1600, vh: 1000, dpr: 1, cursorInImage: true }),
+    });
+    const html = renderGuideHtml(
+      { ...data, steps: [step] },
+      { mode: 'web', imageSrc: () => '/img/z2', imgDims: () => ({ w: 1600, h: 1000 }) } as never,
+    );
+    expect(html).toContain('<rect x="696" y="356"');
+    expect(html).not.toContain('class="click-cursor"');
+  });
+
   it('slug/naming', () => {
     expect(slugify('Click "Save & Continue!"')).toBe('click-save-continue');
     expect(slugify('!!!')).toBe('step');

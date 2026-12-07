@@ -9,9 +9,13 @@ import { getSetting } from '../db/repo/settings.js';
 import { fitHudWindow, hudFontCss, hudHtml, placeHudTopRight } from '../hudHtml.js';
 import type { CaptureEvent } from '../../shared/types.js';
 import { startUiTarget, stopUiTarget, targetRectAt } from './uiTarget.js';
+import { grabFeedFrame, startScreenFeed, stopScreenFeed } from './screenFeed.js';
 import { fallbackTargetRect, plausibleTargetRect, type ViewportRect } from '../../shared/targetRect.js';
 
-const req = createRequire(process.cwd() + '/');
+// resolve from this bundle, not the working directory: the installed app is
+// started with an unrelated cwd, so a cwd-based require never found
+// get-windows and steps lost their window title
+const req = createRequire(__filename);
 
 interface ActiveCapture {
   sessionId: string;
@@ -180,6 +184,13 @@ function uiaLabel(uia: { name?: string; type?: string } | null): string {
   return uia.name;
 }
 
+/** Pre-click frame from the live feed; slow desktopCapturer grab as fallback. */
+async function shotNow(display: Electron.Display): Promise<{ png: Buffer | null; cursorInImage: boolean }> {
+  const frame = await grabFeedFrame(display.id);
+  if (frame) return { png: frame, cursorInImage: true };
+  return { png: await grabDisplay(display), cursorInImage: false };
+}
+
 async function onMouseDown(e: { x: number; y: number; button: unknown }): Promise<void> {
   if (!active || active.paused || clickInFlight || Number(e.button) !== 1) return;
   // uiohook reports PHYSICAL screen px on Windows (verified: a click at DIP
@@ -193,11 +204,15 @@ async function onMouseDown(e: { x: number; y: number; button: unknown }): Promis
   // ask UIA right away: the clicked app gets busy reacting to the press
   // (opening a menu, navigating) and answers slower the longer we wait
   const uiaQuery = targetRectAt(phys.x, phys.y);
+  const display = screen.getDisplayNearestPoint(pt);
+  // screenshot + window title start before anything else is awaited: the
+  // low-level hook fires before the clicked app sees the press
+  const shotQuery = shotNow(display);
+  const winQuery = activeWindowTitle();
   try {
+    // a pending "Type text" step must be posted before this click's step
     await flushTyping();
-    const display = screen.getDisplayNearestPoint(pt);
-    const win = await activeWindowTitle();
-    const [png, uia] = await Promise.all([grabDisplay(display), uiaQuery]);
+    const [{ png, cursorInImage }, uia, win] = await Promise.all([shotQuery, uiaQuery, winQuery]);
     const vx = pt.x - display.bounds.x;
     const vy = pt.y - display.bounds.y;
     const vw = display.size.width;
@@ -232,6 +247,7 @@ async function onMouseDown(e: { x: number; y: number; button: unknown }): Promis
       // check) so the step title says what was clicked, not just the window
       label: uiaLabel(uia),
       role: uiaRole(uia?.type),
+      cursorInImage,
       ts: new Date().toISOString(),
     };
     await postStep(active!, event, png);
@@ -372,6 +388,9 @@ export async function startCapture(
 
   if (!hooksRunning) {
     startUiTarget();
+    // dev: the vite renderer server; packaged: the app server's static files
+    const rendererUrl = process.env.ELECTRON_RENDERER_URL;
+    void startScreenFeed(new URL('capture-feed.html', rendererUrl ? `${rendererUrl}/` : `${input.serverUrl}/`).toString());
     uIOhook.on('mousedown', (e) => void onMouseDown(e));
     uIOhook.on('keydown', (e) => onKeyDown(e));
     uIOhook.start();
@@ -400,6 +419,7 @@ export async function stopCapture(): Promise<void> {
     hooksRunning = false;
   }
   stopUiTarget();
+  stopScreenFeed();
   globalShortcut.unregister('CommandOrControl+Alt+P');
   active.hud?.destroy();
   active = null;

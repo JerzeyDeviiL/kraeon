@@ -26,6 +26,9 @@ const MAX_NAME = 120;
 // generous: the clicked app is often busy handling the press; the screenshot
 // grab (~200-400ms at physical resolution) runs in parallel anyway
 const TIMEOUT_MS = 900;
+// PowerShell + the UIA assemblies take a few seconds to load; clicks made
+// before the helper reports "ready" wait longer instead of losing their name
+const STARTUP_TIMEOUT_MS = 6000;
 
 // Reads "seq x y" lines, writes "seq {json}" (x/y/w/h in physical screen px,
 // plus the element's accessible name and ControlType when known) or "seq {}".
@@ -63,6 +66,8 @@ function Drill($el, $pt) {
 }
 $in = [Console]::In
 $out = [Console]::Out
+$out.WriteLine('ready')
+$out.Flush()
 while ($true) {
   $line = $in.ReadLine()
   if ($null -eq $line) { break }
@@ -114,6 +119,7 @@ while ($true) {
 let proc: ChildProcess | null = null;
 let buf = '';
 let seq = 0;
+let ready = false;
 const pending = new Map<number, { resolve: (r: UiTarget | null) => void; timer: NodeJS.Timeout }>();
 
 function onStdout(chunk: Buffer): void {
@@ -153,6 +159,10 @@ export function parseTargetResponse(line: string): UiTarget | null {
 }
 
 function handleLine(line: string): void {
+  if (line === 'ready') {
+    ready = true;
+    return;
+  }
   const sp = line.indexOf(' ');
   if (sp === -1) return;
   const id = Number(line.slice(0, sp));
@@ -174,6 +184,7 @@ function killProc(): void {
   } catch { /* already gone */ }
   proc = null;
   buf = '';
+  ready = false;
 }
 
 /** Spawn the helper (idempotent). No-op off Windows. */
@@ -202,14 +213,15 @@ export function stopUiTarget(): void {
  * timeout/failure/non-Windows. Never throws; never blocks longer than
  * TIMEOUT_MS so capture latency is unaffected.
  */
-export function targetRectAt(x: number, y: number, timeoutMs = TIMEOUT_MS): Promise<UiTarget | null> {
+export function targetRectAt(x: number, y: number, timeoutMs?: number): Promise<UiTarget | null> {
   if (!proc || process.platform !== 'win32') return Promise.resolve(null);
+  const wait = timeoutMs ?? (ready ? TIMEOUT_MS : STARTUP_TIMEOUT_MS);
   const id = ++seq;
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       pending.delete(id);
       resolve(null);
-    }, timeoutMs);
+    }, wait);
     pending.set(id, { resolve, timer });
     try {
       proc!.stdin?.write(`${id} ${Math.round(x)} ${Math.round(y)}\n`);

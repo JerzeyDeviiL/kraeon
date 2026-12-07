@@ -66,7 +66,7 @@ export function StepImage({
       badge={hlBadge}
       number={number}
       sub={sub}
-      point={click && dims ? markerPos(click, dims.w, dims.h, cropPx) : null}
+      point={click && dims && !click.cursorInImage ? markerPos(click, dims.w, dims.h, cropPx) : null}
     />
   ) : null;
 

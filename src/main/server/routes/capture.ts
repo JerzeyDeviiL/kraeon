@@ -235,6 +235,7 @@ export function captureRoutes(app: FastifyInstance): void {
       ...(event.rect
         ? { rectSource: event.rectSource ?? ('element' as const) }
         : {}),
+      ...(event.cursorInImage === true ? { cursorInImage: true } : {}),
     };
     const autoZoom = getSetting(db, 'capture.autoZoom') !== '0';
     // Fraction-based projection: image px = (x/vw)*imgW — robust when the

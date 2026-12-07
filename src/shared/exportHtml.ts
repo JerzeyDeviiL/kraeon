@@ -242,11 +242,14 @@ export function stepOverlaySvg(step: Step, imgW: number, imgH: number, badge?: s
       const bcy = byp + dir * (pad + rb + 3);
       parts.push(`<rect x="${bcx - rb}" y="${bcy - rb}" width="${rb * 2}" height="${rb * 2}" rx="${rb * 0.35}" fill="#1E2A36" stroke="#fff" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`);
       parts.push(`<text x="${bcx}" y="${bcy + rb * 0.36}" text-anchor="middle" font-family="Archivo,system-ui,sans-serif" font-weight="700" font-size="${rb * 1.15}" fill="#fff">${esc(badge ?? '')}</text>`);
-      // mouse pointer with its tip on the click point (captures have no cursor)
-      const px0 = (click.x / click.vw) * imgW - crop.x;
-      const py0 = (click.y / click.vh) * imgH - crop.y;
-      const cs = Math.max(14, crop.h * CURSOR_HEIGHT_FRAC) / CURSOR_BOX.h;
-      parts.push(`<path class="click-cursor" transform="translate(${px0} ${py0}) scale(${cs})" d="${CURSOR_PATH}" fill="#111" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/>`);
+      // mouse pointer with its tip on the click point, unless the capture
+      // already shows the real one
+      if (!click.cursorInImage) {
+        const px0 = (click.x / click.vw) * imgW - crop.x;
+        const py0 = (click.y / click.vh) * imgH - crop.y;
+        const cs = Math.max(14, crop.h * CURSOR_HEIGHT_FRAC) / CURSOR_BOX.h;
+        parts.push(`<path class="click-cursor" transform="translate(${px0} ${py0}) scale(${cs})" d="${CURSOR_PATH}" fill="#111" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/>`);
+      }
     } else {
       // click point in image px → crop space
       const cx = (click.x / click.vw) * imgW - crop.x;

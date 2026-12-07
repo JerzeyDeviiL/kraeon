@@ -173,7 +173,7 @@ describe('capture route stores target rect', () => {
     const { cap, session } = await setupWithSession(app, token);
     const step = await postStep(app, cap, session.id, {
       type: 'click', x: 960, y: 540, vw: 1920, vh: 1080, dpr: 1,
-      rect: { x: 900, y: 520, w: 120, h: 40 }, rectSource: 'uia',
+      rect: { x: 900, y: 520, w: 120, h: 40 }, rectSource: 'uia', cursorInImage: true,
       ts: new Date().toISOString(),
     });
     const click = JSON.parse(step.click_json!) as ClickData;
@@ -181,6 +181,7 @@ describe('capture route stores target rect', () => {
     expect(click.ry).toBe(520);
     expect(click.w).toBe(120);
     expect(click.rectSource).toBe('uia');
+    expect(click.cursorInImage).toBe(true);
     // zoom framed on the target center: image is 480x270 for a 1920x1080
     // viewport -> target 30x10 img px -> 1/3 crop = 160x90 around (240,135)
     const zoom = JSON.parse(step.zoom_json!) as { x: number; y: number; w: number; h: number };
@@ -219,6 +220,7 @@ describe('capture route stores target rect', () => {
     expect(click.rx).toBe(480);
     expect(click.ry).toBe(280);
     expect(click.rectSource).toBe('element');
+    expect(click.cursorInImage).toBeUndefined();
   });
 
   it('stores real image dimensions on upload (share/export overlays need them)', async () => {

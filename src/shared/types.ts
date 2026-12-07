@@ -61,6 +61,8 @@ export interface ClickData {
   rectSource?: 'uia' | 'element' | 'fallback';
   /** draw the red target outline (absent = on) */
   highlight?: boolean;
+  /** the screenshot already shows the real mouse pointer (no drawn cursor) */
+  cursorInImage?: boolean;
 }
 
 export interface Step {
@@ -157,6 +159,8 @@ export interface CaptureEvent {
   rect?: TargetRect;
   /** where rect came from (desktop UIA / fallback box); extension omits it */
   rectSource?: 'uia' | 'element' | 'fallback';
+  /** desktop live-feed screenshots include the real mouse pointer */
+  cursorInImage?: boolean;
   /** accessible label / element text */
   label?: string;
   role?: string;
