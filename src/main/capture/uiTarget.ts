@@ -45,24 +45,143 @@ $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
 $interactive = @('Button','Hyperlink','MenuItem','TabItem','CheckBox','RadioButton','ListItem','SplitButton','ComboBox','TreeItem','Edit')
 function ShortType($ct) { if ($null -eq $ct) { return '' }; return ($ct.ProgrammaticName -replace '^ControlType\\.', '') }
 # FromPoint stops at hosts it can't see into (XAML islands in Win11 Notepad,
-# Explorer, Settings return a full-width Pane), so drill down through the
-# children that contain the point to reach the deepest element there.
-function Drill($el, $pt) {
-  for ($d = 0; $d -lt 15; $d++) {
-    $found = $null; $best = [double]::MaxValue
-    $ch = $walker.GetFirstChild($el); $n = 0
-    while ($null -ne $ch -and $n -lt 300) {
-      $r = $ch.Current.BoundingRectangle
-      if (-not $r.IsEmpty -and $r.Contains($pt)) {
-        $area = $r.Width * $r.Height
-        if ($area -lt $best) { $found = $ch; $best = $area }
+# Explorer, Settings and the taskbar return a full-width Pane), so search the
+# children that contain the point for the smallest element there. All
+# containing branches are searched, not just the smallest one: the taskbar
+# has an empty legacy pane lying over its real buttons. Real controls win
+# over panes. XAML island hosts report their rect unscaled on scaled
+# displays, so they are searched even when the point seems to miss them.
+$islandHosts = @('Windows.UI.Input.InputSite.WindowClass', 'Windows.UI.Composition.DesktopWindowContentBridge')
+$script:visited = 0
+function Deepest($el, $pt, $depth) {
+  if ($depth -ge 15) { return $null }
+  $best = $null; $bestArea = [double]::MaxValue; $bestIsPane = $true
+  $ch = $walker.GetFirstChild($el)
+  while ($null -ne $ch -and $script:visited -lt 300) {
+    $script:visited++
+    $c = $ch.Current
+    $r = $c.BoundingRectangle
+    $inside = (-not $r.IsEmpty) -and $r.Contains($pt)
+    if ($inside -or ($islandHosts -contains $c.ClassName)) {
+      $cand = Deepest $ch $pt ($depth + 1)
+      if ($null -eq $cand -and $inside) { $cand = $ch }
+      if ($null -ne $cand) {
+        $cr = $cand.Current.BoundingRectangle
+        $area = $cr.Width * $cr.Height
+        $isPane = IsContainer $cand
+        if (($bestIsPane -and -not $isPane) -or (($isPane -eq $bestIsPane) -and ($area -lt $bestArea))) {
+          $best = $cand; $bestArea = $area; $bestIsPane = $isPane
+        }
       }
-      $ch = $walker.GetNextSibling($ch); $n++
     }
-    if ($null -eq $found) { break }
-    $el = $found
+    $ch = $walker.GetNextSibling($ch)
   }
+  return $best
+}
+function Drill($el, $pt) {
+  $script:visited = 0
+  $found = Deepest $el $pt 0
+  if ($null -ne $found) { return $found }
   return $el
+}
+# Fallback for lists UI Automation's managed client cannot see into (desktop
+# icons, classic list views report as one big Pane): the older MSAA API still
+# hit-tests their items. Returns "x y w h role name" or null.
+$msaaOk = $true
+try {
+Add-Type -ReferencedAssemblies Accessibility -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Accessibility;
+public static class KraeonMsaa {
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int x; public int y; }
+  [DllImport("oleacc.dll")]
+  static extern int AccessibleObjectFromPoint(POINT pt, [MarshalAs(UnmanagedType.Interface)] out IAccessible acc, [MarshalAs(UnmanagedType.Struct)] out object child);
+  // A clicked desktop icon is selected by the time we ask, and a selected
+  // icon reports a taller rect (its full label unfolds over the icon below),
+  // so the outline covered two icons. Cut the rect back so it never reaches
+  // into a neighbouring item and is no taller/wider than the unselected ones.
+  static void Tighten(IAccessible acc, int self, int x, int y, ref int l, ref int t, ref int w, ref int h) {
+    int r = l + w, b = t + h, maxW = 0, maxH = 0;
+    int n = Math.Min(acc.accChildCount, 400);
+    for (int i = 1; i <= n; i++) {
+      if (i == self) continue;
+      int sl, st, sw, sh;
+      try { acc.accLocation(out sl, out st, out sw, out sh, i); } catch { continue; }
+      if (sw <= 0 || sh <= 0) continue;
+      if (sw > maxW) maxW = sw;
+      if (sh > maxH) maxH = sh;
+      bool overlaps = sl < r && sl + sw > l && st < b && st + sh > t;
+      bool holdsClick = x >= sl && x < sl + sw && y >= st && y < st + sh;
+      if (!overlaps || holdsClick) continue;
+      if (st > y) b = Math.Min(b, st);
+      else if (st + sh <= y) t = Math.Max(t, st + sh);
+      else if (sl > x) r = Math.Min(r, sl);
+      else if (sl + sw <= x) l = Math.Max(l, sl + sw);
+    }
+    if (maxH > 0 && b - t > maxH && y < t + maxH) b = t + maxH;
+    if (maxW > 0 && r - l > maxW && x < l + maxW) r = l + maxW;
+    w = r - l; h = b - t;
+  }
+  public static string At(int x, int y) {
+    try {
+      IAccessible acc; object child; POINT p; p.x = x; p.y = y;
+      if (AccessibleObjectFromPoint(p, out acc, out child) != 0 || acc == null) return null;
+      int l, t, w, h;
+      acc.accLocation(out l, out t, out w, out h, child);
+      if (child is int && (int)child > 0) Tighten(acc, (int)child, x, y, ref l, ref t, ref w, ref h);
+      return l + " " + t + " " + w + " " + h + " " + acc.get_accRole(child) + " " + acc.get_accName(child);
+    } catch { return null; }
+  }
+}
+'@
+} catch { $msaaOk = $false }
+# MSAA role number -> the UIA ControlType names the app already understands.
+# Only item-like roles: containers (window, pane, list) are not click targets.
+$msaaRoles = @{ '34' = 'ListItem'; '43' = 'Button'; '12' = 'MenuItem'; '30' = 'Hyperlink'; '37' = 'TabItem'; '44' = 'CheckBox'; '45' = 'RadioButton'; '36' = 'TreeItem' }
+function IsContainer($el) {
+  if ($null -eq $el) { return $true }
+  $t = ShortType $el.Current.ControlType
+  return ($t -eq 'Pane') -or ($t -eq 'Window') -or ($t -eq 'List')
+}
+function MsaaTarget($x, $y) {
+  if (-not $msaaOk) { return $null }
+  $s = [KraeonMsaa]::At($x, $y)
+  if ([string]::IsNullOrEmpty($s)) { return $null }
+  $f = $s.Split(' ', 6)
+  if ($f.Count -lt 5 -or -not $msaaRoles.ContainsKey($f[4])) { return $null }
+  $o = @{ x = [int]$f[0]; y = [int]$f[1]; w = [int]$f[2]; h = [int]$f[3]; type = $msaaRoles[$f[4]] }
+  if ($f.Count -gt 5 -and -not [string]::IsNullOrWhiteSpace($f[5])) { $o.name = $f[5] }
+  return $o
+}
+# element names are not always ASCII; the default console code page mangles them
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+# Same rule for UI Automation results: an outline must never reach into a
+# neighbouring control. Trims rect $o (x/y/w/h) on the side of every sibling
+# of $el that overlaps it without containing the click.
+function TrimToSiblings($o, $el, $x, $y) {
+  $parent = $walker.GetParent($el)
+  if ($null -eq $parent) { return }
+  $l = $o.x; $t = $o.y; $r = $o.x + $o.w; $b = $o.y + $o.h
+  $sib = $walker.GetFirstChild($parent); $n = 0
+  while ($null -ne $sib -and $n -lt 150) {
+    $n++
+    if (-not [System.Windows.Automation.Automation]::Compare($sib, $el)) {
+      $s = $sib.Current.BoundingRectangle
+      if (-not $s.IsEmpty -and $s.Width -gt 0 -and $s.Height -gt 0) {
+        $overlaps = ($s.Left -lt $r) -and ($s.Right -gt $l) -and ($s.Top -lt $b) -and ($s.Bottom -gt $t)
+        $holdsClick = ($x -ge $s.Left) -and ($x -lt $s.Right) -and ($y -ge $s.Top) -and ($y -lt $s.Bottom)
+        if ($overlaps -and -not $holdsClick) {
+          if ($s.Top -gt $y) { $b = [Math]::Min($b, [int]$s.Top) }
+          elseif ($s.Bottom -le $y) { $t = [Math]::Max($t, [int]$s.Bottom) }
+          elseif ($s.Left -gt $x) { $r = [Math]::Min($r, [int]$s.Left) }
+          elseif ($s.Right -le $x) { $l = [Math]::Max($l, [int]$s.Right) }
+        }
+      }
+    }
+    $sib = $walker.GetNextSibling($sib)
+  }
+  $o.x = $l; $o.y = $t; $o.w = $r - $l; $o.h = $b - $t
 }
 $in = [Console]::In
 $out = [Console]::Out
@@ -79,12 +198,17 @@ while ($true) {
     $pt = New-Object System.Windows.Point($x, $y)
     $el = $auto::FromPoint($pt)
     if ($null -ne $el) { $el = Drill $el $pt }
-    if ($null -ne $el) {
+    $m = $null
+    if (IsContainer $el) { $m = MsaaTarget $x $y }
+    if ($null -ne $m) {
+      $res = ConvertTo-Json -InputObject $m -Compress
+    } elseif ($null -ne $el) {
       $c = $el.Current
       $r = $c.BoundingRectangle
       if ($null -ne $r) {
         $o = @{ x = [int]$r.X; y = [int]$r.Y; w = [int]$r.Width; h = [int]$r.Height }
         $type = ShortType $c.ControlType
+        $rectEl = $el
         $name = ''
         if (-not $c.IsPassword) {
           $name = $c.Name
@@ -100,11 +224,16 @@ while ($true) {
             if ($pc.IsPassword) { $name = ''; break }
             $pname = $pc.Name
             if (($interactive -contains $ptype) -and -not [string]::IsNullOrWhiteSpace($pname)) {
-              $name = $pname; $type = $ptype; break
+              # the label sits inside the control: outline the whole control
+              $name = $pname; $type = $ptype
+              $pr = $pc.BoundingRectangle
+              if (-not $pr.IsEmpty) { $o.x = [int]$pr.X; $o.y = [int]$pr.Y; $o.w = [int]$pr.Width; $o.h = [int]$pr.Height; $rectEl = $cur }
+              break
             }
             if (-not $hasName) { $name = $pname }
           }
         }
+        try { TrimToSiblings $o $rectEl $x $y } catch { }
         if ($type) { $o.type = $type }
         if (-not [string]::IsNullOrWhiteSpace($name)) { $o.name = $name }
         $res = ConvertTo-Json -InputObject $o -Compress
