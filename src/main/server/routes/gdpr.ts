@@ -42,7 +42,8 @@ export function registerGdprRoutes(app: FastifyInstance, db: DB): void {
     if (!req.user) return reply.code(401).send({ error: 'Sign in required' });
     const body = req.body as { password?: string };
     const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id) as { password_hash: string };
-    if (!body.password || !verifyPassword(body.password, row.password_hash))
+    // A passwordless (Solo-created) profile has no hash to verify against.
+    if (row.password_hash && (!body.password || !verifyPassword(body.password, row.password_hash)))
       return reply.code(403).send({ error: 'Password confirmation failed' });
     const result = deleteUserData(db, req.user.id);
     audit(db, null, 'gdpr.self_delete', 'user', req.user.id, result);

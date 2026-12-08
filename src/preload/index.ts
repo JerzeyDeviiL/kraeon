@@ -9,6 +9,8 @@ const api = {
     ipcRenderer.invoke('kraeon:versions'),
   openExternal: (url: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('kraeon:openExternal', url),
+  // Solo edition only (no handler registered in Team builds).
+  soloSession: (): Promise<string> => ipcRenderer.invoke('kraeon:soloSession'),
 
   // Desktop capture (native only)
   capture: {

@@ -6,6 +6,9 @@ import { createOrg, createWorkspace, listWorkspaces } from '../../db/repo/worksp
 import { extractToken, setSessionCookie } from '../context.js';
 import { audit } from '../../audit.js';
 import { ssoConfig } from '../../sso.js';
+import { getSetting } from '../../db/repo/settings.js';
+import { findUserById } from '../../db/repo/users.js';
+import type { Edition } from '../../../shared/edition.js';
 
 // Login throttling: per-email failed-attempt counters with lockout backoff.
 const attempts = new Map<string, { count: number; lockedUntil: number }>();
@@ -46,10 +49,17 @@ export function loginFailed(email: string): void {
   attempts.set(email, a);
 }
 
-export function authRoutes(app: FastifyInstance): void {
+export function authRoutes(app: FastifyInstance, edition: Edition = 'team'): void {
   const db = app.db;
 
-  app.get('/api/setup', async () => ({ needsSetup: userCount(db) === 0 }));
+  app.get('/api/setup', async () => ({
+    needsSetup: userCount(db) === 0,
+    edition,
+    // A Solo profile has no password; the Team build must claim it before
+    // anyone can sign in (the passwordless hash can never match a login).
+    needsPassword:
+      edition === 'team' && userCount(db) > 0 && getSetting(db, 'solo.unclaimed') === '1',
+  }));
 
   app.post('/api/setup', async (req, reply) => {
     if (userCount(db) > 0) return reply.code(409).send({ error: 'Setup already completed.' });
@@ -82,6 +92,49 @@ export function authRoutes(app: FastifyInstance): void {
     setSessionCookie(reply, req, token);
     return { token, user };
   });
+
+  // Team only: a Solo-created profile has no password. Until one is set,
+  // anyone who can reach the server could take the owner account — so the
+  // claim is restricted to loopback clients.
+  if (edition === 'team') {
+    app.post('/api/setup/claim', async (req, reply) => {
+      if (getSetting(db, 'solo.unclaimed') !== '1') {
+        return reply.code(409).send({ error: 'Nothing to claim.' });
+      }
+      if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.ip)) {
+        return reply.code(403).send({ error: 'Claim must be done from this computer.' });
+      }
+      const body = req.body as { name?: string; email?: string; password?: string };
+      if (!body.name || !body.email || !body.password) {
+        return reply.code(400).send({ error: 'Name, email and password are required.' });
+      }
+      if (body.password.length < 8) {
+        return reply.code(400).send({ error: 'Password must be at least 8 characters.' });
+      }
+      const owner = db
+        .prepare(
+          "SELECT id FROM users WHERE org_role = 'owner' AND deactivated_at IS NULL ORDER BY created_at ASC LIMIT 1",
+        )
+        .get() as { id: string } | undefined;
+      if (!owner) return reply.code(409).send({ error: 'Nothing to claim.' });
+      const taken = findUserByEmail(db, body.email.toLowerCase());
+      if (taken && taken.id !== owner.id) {
+        return reply.code(409).send({ error: 'That email is already in use.' });
+      }
+      db.prepare('UPDATE users SET name = ?, email = ?, password_hash = ? WHERE id = ?').run(
+        body.name,
+        body.email.toLowerCase(),
+        hashPassword(body.password),
+        owner.id,
+      );
+      db.prepare("DELETE FROM settings WHERE key = 'solo.unclaimed'").run();
+      audit(db, owner.id, 'auth.claim', 'user', owner.id);
+      const token = createSession(db, owner.id);
+      const user = findUserById(db, owner.id);
+      setSessionCookie(reply, req, token);
+      return { token, user };
+    });
+  }
 
   app.post('/api/auth/login', async (req, reply) => {
     const body = req.body as { email?: string; password?: string };

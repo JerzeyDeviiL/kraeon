@@ -13,6 +13,7 @@
     "build:extension": "node scripts/build-extension.mjs",
     "dist": "npm run notices && npm run build && npm run build:extension && electron-builder",
     "dist:win": "npm run notices && npm run build && npm run build:extension && electron-builder --win",
+    "dist:win:solo": "node scripts/dist-solo.mjs",
     "notices": "node scripts/gen-notices.mjs"
   },
   "dependencies": {

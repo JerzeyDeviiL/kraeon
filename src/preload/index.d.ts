@@ -3,6 +3,7 @@ export interface KraeonApi {
   serverUrl: () => Promise<string>;
   versions: () => Promise<{ electron: string; node: string; chrome: string }>;
   openExternal: (url: string) => Promise<void>;
+  soloSession?: () => Promise<string>;
   capture: {
     start: (input: { sessionId: string; token: string; serverUrl: string }) => Promise<{
       ok: boolean;

@@ -34,7 +34,8 @@ function initials(name?: string | null): string {
 }
 
 export function Rail() {
-  const { user, workspaces, workspace, setWorkspace, refresh, logout } = useAuth();
+  const { user, workspaces, workspace, setWorkspace, refresh, logout, edition } = useAuth();
+  const solo = edition === 'solo';
   const [theme, setTheme] = useTheme();
   const [wsOpen, setWsOpen] = useState(false);
   const [newWs, setNewWs] = useState(false);
@@ -92,7 +93,7 @@ export function Rail() {
 
       <nav className="nav-list" aria-label="Primary">
         <div className="nav-label">Workspace</div>
-        {NAV.map(({ to, label, icon: Icon, tab }) => (
+        {NAV.filter((n) => !solo || n.to !== '/analytics').map(({ to, label, icon: Icon, tab }) => (
           <NavLink
             key={to}
             to={to}
@@ -134,15 +135,17 @@ export function Rail() {
                   {w.id === workspace?.id && <Check size={14} strokeWidth={1.5} />}
                 </button>
               ))}
-              <button
-                type="button"
-                onClick={() => {
-                  setWsOpen(false);
-                  navigate('/workspaces');
-                }}
-              >
-                Manage workspace
-              </button>
+              {!solo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWsOpen(false);
+                    navigate('/workspaces');
+                  }}
+                >
+                  Manage workspace
+                </button>
+              )}
               <button
                 type="button"
                 className="new-ws"
@@ -181,15 +184,17 @@ export function Rail() {
                 <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
               </svg>
             </button>
-            <button
-              type="button"
-              className="theme-btn"
-              aria-label="Sign out"
-              title={user?.name ? `Sign out (${user.name})` : 'Sign out'}
-              onClick={() => void logout()}
-            >
-              <LogOut size={15} strokeWidth={1.5} />
-            </button>
+            {!solo && (
+              <button
+                type="button"
+                className="theme-btn"
+                aria-label="Sign out"
+                title={user?.name ? `Sign out (${user.name})` : 'Sign out'}
+                onClick={() => void logout()}
+              >
+                <LogOut size={15} strokeWidth={1.5} />
+              </button>
+            )}
           </div>
         </div>
 

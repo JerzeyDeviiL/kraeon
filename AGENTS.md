@@ -31,7 +31,11 @@ Local accounts (scrypt via node:crypto), session tokens (Bearer header for API, 
 - `npm run build` - typecheck + build
 - `npm run typecheck`, `npm run lint`, `npm test` (vitest, tests/ use fastify.inject against createServer)
 - `npm run build:extension` - Chrome MV3 extension bundled with esbuild -> `extension/dist`
-- `npm run dist:win` - electron-builder NSIS installer -> `release/Kraeon Setup <ver>.exe` (unsigned; SmartScreen will warn). Config in package.json `build`: appId app.kraeon.desktop, per-user NSIS with dir choice, uninstaller asks about user data (build/installer.nsh, default keep), asarUnpack uiohook-napi/get-windows, extraResources = extension/dist + tesseract assets (also bundled in out/renderer/tess).
+- `npm run dist:win` - electron-builder NSIS installer -> `release/Kraeon Setup <ver>.exe` (Team edition; unsigned; SmartScreen will warn).
+- `npm run dist:win:solo` - same build with `KRAEON_EDITION=solo` -> `release/Kraeon Solo Setup <ver>.exe`. `KRAEON_EDITION=solo npm run dev` also works.
+
+## Editions
+Two installers ship from the same code: **Team** (default; sign-in, workspaces, SSO/SCIM, analytics, LAN Team mode) and **Solo** (single user, no sign-in — the main process mints sessions over the `kraeon:soloSession` IPC; `src/main/server/soloGuard.ts` 404s all multi-user/provisioning routes; `team.*`/`sso.*`/`scim.*` settings are rejected). The edition is baked into the main bundle via the `__KRAEON_EDITION__` define in electron.vite.config.ts and read only in `src/main/index.ts` (`ServerOptions.edition` everywhere else; renderer learns it from `GET /api/setup`). Both editions share appId `app.kraeon.desktop`, productName, shortcut name and install dir, so installing one replaces the other and keeps the same userData profile/guides. A Solo profile opened in Team shows a "Set a password" claim page (`/api/setup/claim`, loopback-only until a password exists). NOTE: `out/` and `release/win-unpacked` always hold whichever edition was built last — rebuild before packaging or testing the other edition. Config in package.json `build`: appId app.kraeon.desktop, per-user NSIS with dir choice, uninstaller asks about user data (build/installer.nsh, default keep), asarUnpack uiohook-napi/get-windows, extraResources = extension/dist + tesseract assets (also bundled in out/renderer/tess).
 - `node scripts/render-icons.mjs` - re-render build/icon.svg -> PNGs + multi-size icon.ico (BMP/DIB entries; PNG ICOs break resedit) + extension/icons.
 
 ## Packaging / test hooks

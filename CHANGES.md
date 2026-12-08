@@ -1,5 +1,25 @@
 # Changes
 
+## 2026-12-08 11:40 - Devin
+- Files: src/main/server/soloGuard.ts, tests/edition.test.ts, release/*.exe (both rebuilt, not tracked)
+- What: Review fix for the Solo guard: it matched the raw URL, so a percent-encoded path (`/api/%61nalytics`) reached blocked handlers. It now matches the route the server resolved. Regression test added. Rebuilt both installers.
+- Why: review of the Team/Solo edition work.
+
+## 2026-12-08 11:20 - Devin
+- Files: src/shared/edition.ts (new), src/main/{edition.d.ts,solo.ts (new),index.ts}, src/main/server/{index.ts,soloGuard.ts (new),routes/{auth,gdpr}.ts}, src/preload/{index.ts,index.d.ts}, src/renderer/src/{api/hooks.ts,App.tsx,pages/{Setup,Settings}.tsx,components/{Rail,ShareDialog}.tsx}, electron.vite.config.ts, package.json, scripts/dist-solo.mjs (new), tests/edition.test.ts (new), AGENTS.md, SECURITY.md
+- What: Two editions from one codebase. Solo (`KRAEON_EDITION=solo`): no sign-in — main mints sessions via `kraeon:soloSession` IPC; `soloGuard.ts` 404s all multi-user routes (members/invites/org/analytics/access/SSO/SCIM/login/setup-claim); always loopback, team.*/sso.*/scim.* settings rejected; passwordless owner profile auto-created (`solo.unclaimed` flag). Team opening a Solo profile gets a loopback-only `/api/setup/claim` "Set a password" page. Solo UI: no Analytics nav/sign-out/manage-workspace, trimmed Settings sections, no Restrict-access in Share dialog, About shows edition. `npm run dist:win:solo` builds `Kraeon Solo Setup <ver>.exe` (same appId/install dir as Team — one replaces the other, keeps guides).
+- Why: user asked for Team + Solo editions of the same app.
+
+## 2026-12-08 09:45 - Devin
+- Files: src/main/capture/uiTarget.ts, release/Kraeon Setup 0.1.0.exe (rebuilt, not tracked)
+- What: Fixed click outline covering two desktop icons. A clicked icon is already selected when the helper asks for its rect, and a selected icon with a long name reports a taller rect (114x279 vs 114x129 px) that runs over the icon below. MSAA results are now cut back so they never reach into a neighbouring item and are no larger than the unselected items (`Tighten`); UIA results get the same neighbour rule (`TrimToSiblings`). Checked against all 53 live desktop icons: 0 outlines reach into another icon.
+- Why: user reported a highlight spanning two icons and asked that it cannot happen anywhere.
+
+## 2026-12-07 15:50 - Devin
+- Files: src/main/capture/uiTarget.ts, release/Kraeon Setup 0.1.0.exe (rebuilt, not tracked)
+- What: Reviewed Claude's click-highlight/zoom work against the user's real guides (renders correctly; the installed app was still the Dec 4 build). Fixed target detection in the UIA helper: the element search now checks every branch under the click instead of only the smallest child (taskbar clicks outlined the whole "Running applications" strip; now the single button), searches XAML island hosts whose rect is reported unscaled, prefers controls over panes, outlines the whole control when the hit is its label, falls back to MSAA for lists UIA cannot see into (desktop icons), and emits UTF-8 names.
+- Why: user asked to review the changes and make clicks highlight the exact clicked area.
+
 ## 2026-12-07 12:35 - Claude Code
 - Files: src/main/capture/{screenFeed.ts (new),index.ts,uiTarget.ts}, src/renderer/public/capture-feed.html (new), src/shared/{types,exportHtml}.ts, src/main/server/routes/capture.ts, src/renderer/src/lib/compose.ts, src/renderer/src/components/StepImage.tsx, tests/{clickHighlight,export}.test.ts
 - What: Desktop screenshots now come from a live screen feed (hidden window, getUserMedia desktop stream per display, latest frame copied the moment the press is hooked) instead of desktopCapturer.getSources, which took ~950ms and captured the screen after the click (menus open, windows minimized). Feed frames include the real pointer (`cursorInImage`), so the drawn cursor is skipped for them; desktopCapturer stays as fallback. get-windows is now required relative to the bundle (cwd-based require failed in the installed app, so no window titles). UIA helper reports "ready"; clicks before that wait up to 6s instead of losing their name. Verified with real OS clicks on Notepad against the packaged build started from C:/Windows.

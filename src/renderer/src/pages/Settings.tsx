@@ -48,7 +48,8 @@ function PinsPanel() {
 
 export function SettingsPage() {
   const { section } = useParams<{ section: string }>();
-  const { user, workspace } = useAuth();
+  const { user, workspace, edition } = useAuth();
+  const solo = edition === 'solo';
   const isOrgAdmin = user?.org_role === 'owner' || user?.org_role === 'admin';
   const [theme, setTheme] = useTheme();
   const [settings, setSettings] = useState<Record<string, string> | null>(null);
@@ -98,7 +99,7 @@ export function SettingsPage() {
           <h3 style={{ marginBottom: 8 }}>Account</h3>
           <div className="kv"><span className="k">Name</span><span>{user?.name}</span></div>
           <div className="kv"><span className="k">Email</span><span>{user?.email}</span></div>
-          <div className="kv"><span className="k">Organization role</span><span>{user?.org_role}</span></div>
+          {!solo && <div className="kv"><span className="k">Organization role</span><span>{user?.org_role}</span></div>}
           <div className="kv">
             <span className="k">Local server</span>
             <span className="mono">http://127.0.0.1:{port}</span>
@@ -139,17 +140,17 @@ export function SettingsPage() {
     },
     {
       key: 'workspace',
-      label: 'Workspace & Members',
+      label: solo ? 'Workspace' : 'Workspace & Members',
       body: (
         <>
           <div className="panel">
             <h3 style={{ marginBottom: 8 }}>Workspace</h3>
             <div className="kv"><span className="k">Name</span><span>{workspace?.name}</span></div>
-            {(user?.org_role === 'owner' || user?.org_role === 'admin') && (
+            {!solo && (user?.org_role === 'owner' || user?.org_role === 'admin') && (
               <p style={{ marginTop: 10 }}><a className="btn" href="#/org" style={{ textDecoration: 'none' }}>Organization admin</a></p>
             )}
           </div>
-          {workspace && <MembersPanel workspaceId={workspace.id} />}
+          {!solo && workspace && <MembersPanel workspaceId={workspace.id} />}
         </>
       ),
     },
@@ -210,10 +211,10 @@ export function SettingsPage() {
     },
     {
       key: 'sharing',
-      label: 'Sharing & Team',
+      label: solo ? 'Sharing' : 'Sharing & Team',
       body: (
         <>
-          <TeamModePanel settings={settings} set={set} readOnly={!isOrgAdmin} />
+          {!solo && <TeamModePanel settings={settings} set={set} readOnly={!isOrgAdmin} />}
           <PinsPanel />
         </>
       ),
@@ -240,7 +241,7 @@ export function SettingsPage() {
     },
     {
       key: 'privacy',
-      label: 'Privacy & Audit',
+      label: solo ? 'Privacy' : 'Privacy & Audit',
       body: (
         <div className="panel">
           <h3 style={{ marginBottom: 8 }}>Privacy &amp; compliance</h3>
@@ -248,7 +249,7 @@ export function SettingsPage() {
             Where your data lives, what leaves this machine, and the controls provided.
           </p>
           <a className="btn" href="#/privacy" style={{ textDecoration: 'none', display: 'inline-block' }}>Open Privacy &amp; Compliance</a>
-          {(user?.org_role === 'owner' || user?.org_role === 'admin') && (
+          {!solo && (user?.org_role === 'owner' || user?.org_role === 'admin') && (
             <a className="btn" href="#/audit" style={{ textDecoration: 'none', display: 'inline-block', marginLeft: 8 }}>Audit log</a>
           )}
         </div>
@@ -261,6 +262,7 @@ export function SettingsPage() {
         <div className="panel">
           <h3 style={{ marginBottom: 8 }}>About Kraeon</h3>
           <div className="kv"><span className="k">App</span><span>Kraeon</span></div>
+          <div className="kv"><span className="k">Edition</span><span>{solo ? 'Single user' : 'Team'}</span></div>
           <div className="kv"><span className="k">Version</span><span className="mono">{appVersion || '0.1.0'}</span></div>
           <div className="kv"><span className="k">Copyright</span><span>Copyright (C) 2026 Wolfloop Technology</span></div>
           <p style={{ color: 'var(--ink-2)', fontSize: 13 }}>
@@ -284,7 +286,9 @@ export function SettingsPage() {
     },
   ];
 
-  const active = sections.some((s2) => s2.key === section) ? section! : 'account';
+  // Solo drops the Security & SSO section; a stale ?section= falls back to account.
+  const navSections = solo ? sections.filter((s2) => s2.key !== 'security') : sections;
+  const active = navSections.some((s2) => s2.key === section) ? section! : 'account';
   return (
     <div className="page">
       <div className="page-head">
@@ -292,13 +296,13 @@ export function SettingsPage() {
       </div>
       <div className="settings-layout">
         <nav className="settings-nav">
-          {sections.map((s2) => (
+          {navSections.map((s2) => (
             <NavLink key={s2.key} to={`/settings/${s2.key}`} className={s2.key === active ? 'on' : ''}>
               {s2.label}
             </NavLink>
           ))}
         </nav>
-        <div className="settings-content">{sections.find((s2) => s2.key === active)?.body}</div>
+        <div className="settings-content">{navSections.find((s2) => s2.key === active)?.body}</div>
       </div>
     </div>
   );

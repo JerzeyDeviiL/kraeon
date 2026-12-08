@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api/client';
+import { useAuth } from '../api/hooks';
 import type { Guide, WorkspaceMember } from '../../../shared/types';
 
 interface AccessRow {
@@ -28,6 +29,7 @@ export function ShareDialog({
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   const [pins, setPins] = useState<{ id: string; page_url: string }[]>([]);
   const [pinUrl, setPinUrl] = useState('');
+  const solo = useAuth().edition === 'solo';
 
   const loadPins = () =>
     api<{ pins: { id: string; page_url: string; guide_id: string }[] }>('/api/pins')
@@ -187,40 +189,44 @@ export function ShareDialog({
             </button>
           </div>
         ))}
-        <hr />
-        <h3 style={{ margin: '8px 0' }}>Restrict access (optional)</h3>
-        <p className="muted" style={{ fontSize: 12 }}>
-          Overrides apply on top of workspace roles — set a member to “view” or “edit”, or leave
-          unset to use their workspace role.
-        </p>
-        {members.map((m) => {
-          const ov = access.find((a) => a.user_id === m.user_id);
-          return (
-            <div key={m.user_id} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
-              <span style={{ flex: 1 }}>{m.name ?? m.user_id}</span>
-              <select
-                className="input"
-                style={{ width: 120 }}
-                value={ov?.role ?? ''}
-                onChange={async (e) => {
-                  const v = e.target.value;
-                  if (!v) await api(`/api/guides/${guide.id}/access/${m.user_id}`, { method: 'DELETE' });
-                  else
-                    await api(`/api/guides/${guide.id}/access/${m.user_id}`, {
-                      method: 'PUT',
-                      body: { role: v },
-                    });
-                  const a = await api<{ overrides: AccessRow[] }>(`/api/guides/${guide.id}/access`);
-                  setAccess(a.overrides);
-                }}
-              >
-                <option value="">Workspace role</option>
-                <option value="view">View only</option>
-                <option value="edit">Can edit</option>
-              </select>
-            </div>
-          );
-        })}
+        {!solo && (
+          <>
+            <hr />
+            <h3 style={{ margin: '8px 0' }}>Restrict access (optional)</h3>
+            <p className="muted" style={{ fontSize: 12 }}>
+              Overrides apply on top of workspace roles — set a member to “view” or “edit”, or leave
+              unset to use their workspace role.
+            </p>
+            {members.map((m) => {
+              const ov = access.find((a) => a.user_id === m.user_id);
+              return (
+                <div key={m.user_id} style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
+                  <span style={{ flex: 1 }}>{m.name ?? m.user_id}</span>
+                  <select
+                    className="input"
+                    style={{ width: 120 }}
+                    value={ov?.role ?? ''}
+                    onChange={async (e) => {
+                      const v = e.target.value;
+                      if (!v) await api(`/api/guides/${guide.id}/access/${m.user_id}`, { method: 'DELETE' });
+                      else
+                        await api(`/api/guides/${guide.id}/access/${m.user_id}`, {
+                          method: 'PUT',
+                          body: { role: v },
+                        });
+                      const a = await api<{ overrides: AccessRow[] }>(`/api/guides/${guide.id}/access`);
+                      setAccess(a.overrides);
+                    }}
+                  >
+                    <option value="">Workspace role</option>
+                    <option value="view">View only</option>
+                    <option value="edit">Can edit</option>
+                  </select>
+                </div>
+              );
+            })}
+          </>
+        )}
         {copied && <div className="muted" style={{ marginTop: 8 }}>{copied}</div>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
           <button className="btn" onClick={onClose}>

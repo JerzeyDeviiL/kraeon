@@ -5,6 +5,12 @@ import { resolve } from 'node:path';
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
+    define: {
+      // Baked at build time: 'solo' only when KRAEON_EDITION=solo.
+      __KRAEON_EDITION__: JSON.stringify(
+        process.env.KRAEON_EDITION === 'solo' ? 'solo' : 'team',
+      ),
+    },
     build: {
       outDir: resolve(__dirname, 'out/main'),
       rollupOptions: { input: resolve(__dirname, 'src/main/index.ts') },

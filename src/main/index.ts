@@ -10,8 +10,13 @@ import { registerCaptureIpc, stopCapture } from './capture/index.js';
 import { saveIntegrationToken, loadIntegrationToken, pushToNotion, pushToConfluence } from './integrations.js';
 import { registerPublishIpc } from './publish.js';
 import { ipcHandle, setIpcAppOrigin, isAllowedExternalUrl } from './ipcGuard.js';
+import { ensureSoloProfile } from './solo.js';
+import { createSession } from './db/repo/sessions.js';
+import type { Edition } from '../shared/edition.js';
 
 const DEFAULT_PORT = 47821;
+// Baked by electron-vite `define`; 'team' unless built with KRAEON_EDITION=solo.
+const EDITION: Edition = typeof __KRAEON_EDITION__ === 'undefined' ? 'team' : __KRAEON_EDITION__;
 
 let serverUrl = '';
 
@@ -39,7 +44,8 @@ async function bootstrap(): Promise<void> {
   console.log('[kraeon] database opened at', join(userData, 'kraeon.db'));
 
   const isDev = !!process.env.ELECTRON_RENDERER_URL;
-  const teamEnabledEarly = getSetting(db, 'team.enabled') === '1';
+  // Solo is always single-user/local: team.* settings are ignored entirely.
+  const teamEnabledEarly = EDITION === 'team' && getSetting(db, 'team.enabled') === '1';
   let httpsOpts: { key: string; cert: string } | undefined;
   if (teamEnabledEarly && getSetting(db, 'team.https') === '1') {
     const certDir = join(userData, 'certs');
@@ -72,10 +78,15 @@ async function bootstrap(): Promise<void> {
     corsOrigins: isDev
       ? ['http://localhost:5173', 'http://127.0.0.1:5173', process.env.ELECTRON_RENDERER_URL!]
       : [], // prod loads same-origin; no CORS needed
+    edition: EDITION,
   });
 
+  // Solo runs as a local profile with no sign-in; sessions are minted here.
+  let soloUserId: string | null = null;
+  if (EDITION === 'solo') soloUserId = ensureSoloProfile(db);
+
   const preferred = Number(getSetting(db, 'server.port')) || DEFAULT_PORT;
-  const teamMode = getSetting(db, 'team.enabled') === '1';
+  const teamMode = EDITION === 'team' && getSetting(db, 'team.enabled') === '1';
   const { port } = await listen(server, preferred, teamMode ? '0.0.0.0' : '127.0.0.1');
   if (port !== preferred) setSetting(db, 'server.port', String(port));
   serverUrl = `http://127.0.0.1:${port}`; // window always loads loopback, even in Team mode
@@ -89,7 +100,13 @@ async function bootstrap(): Promise<void> {
         if (a.family === 'IPv4' && !a.internal) urls.push(`${httpsOpts ? 'https' : 'http'}://${a.address}:${port}`);
     return urls;
   };
-  ipcHandle('team:info', () => ({ enabled: teamMode, lanUrls: lanUrls(), port }));
+  ipcHandle('team:info', () => ({ enabled: EDITION === 'team' && teamMode, lanUrls: lanUrls(), port }));
+
+  // Solo only: the renderer asks for a session token over IPC — there is no
+  // unauthenticated HTTP endpoint that hands one out.
+  if (EDITION === 'solo' && soloUserId) {
+    ipcHandle('kraeon:soloSession', () => createSession(db, soloUserId!));
+  }
 
   // Integrations: tokens encrypted with safeStorage; push uses mocked-testable HTTP.
   const decryptToken = (t: string) => {

@@ -79,6 +79,27 @@ treat it like any internal tool on a trusted network, not the public internet.
 Email **admin@assetctl.io** with a description, reproduction steps, and the
 affected version. Please do not open a public issue for security reports.
 
+## Solo (single-user) edition
+
+The Solo build (`KRAEON_EDITION=solo`) removes the multi-user surface entirely:
+
+- **No sign-in.** The renderer never sees a login page; the main process hands
+  sessions to its own window over the `kraeon:soloSession` IPC (guarded by
+  `ipcGuard.ts` like every other handler). There is deliberately no HTTP
+  endpoint that issues a session — loopback web pages cannot mint one.
+- **Loopback only.** Team-mode settings are ignored: the server always binds
+  127.0.0.1, the Host allowlist never includes LAN addresses, and no HTTPS
+  cert is generated.
+- **Guarded routes.** `src/main/server/soloGuard.ts` answers 404 for
+  analytics, workspace members/invites, org user/workspace/settings/audit,
+  per-guide access overrides, login/setup/claim, all SSO endpoints,
+  SCIM (`/scim/v2` + token management) and `team.*`/`sso.*`/`scim.*` settings
+  writes.
+- **Shared profile.** Solo and Team share the install identity and data
+  folder. A Team build opening a Solo-created (passwordless) profile forces a
+  loopback-only `/api/setup/claim` before sign-in; until then the empty
+  password hash can never match `/api/auth/login`.
+
 ## Known limitations
 
 - Team mode serves plain HTTP on the LAN; enable self-signed HTTPS in Settings

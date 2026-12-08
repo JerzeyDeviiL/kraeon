@@ -27,6 +27,8 @@ import { registerGdprRoutes, registerAuditRoutes, registerPinRoutes } from './ro
 import { allSettings, setSetting, getSetting } from '../db/repo/settings.js';
 import { isOrgAdmin, isWorkspaceRole } from './perm.js';
 import { startWebhookWorker } from '../webhooks.js';
+import { registerSoloGuard } from './soloGuard.js';
+import type { Edition } from '../../shared/edition.js';
 
 // ---- settings write allowlist ----
 // Only keys the Settings/Security UI legitimately edits. scim.*, integration
@@ -104,9 +106,12 @@ export interface ServerOptions {
   corsOrigins?: string[];
   /** Hostnames allowed in the Host header (DNS-rebinding guard). Injectable for tests. */
   allowedHosts?: () => string[];
+  /** Product edition; 'solo' is single-user (no sign-in, no team features). */
+  edition?: Edition;
 }
 
 export async function createServer(opts: ServerOptions): Promise<FastifyInstance> {
+  const edition: Edition = opts.edition ?? 'team';
   const app = Fastify(
     (opts.https
       ? { logger: false, https: { key: opts.https.key, cert: opts.https.cert } }
@@ -128,7 +133,8 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     opts.allowedHosts ??
     (() => {
       const list = ['127.0.0.1', 'localhost', '::1'];
-      if (getSetting(opts.db, 'team.enabled') === '1') {
+      // Solo ignores team.* settings entirely — always loopback only.
+      if (edition === 'team' && getSetting(opts.db, 'team.enabled') === '1') {
         for (const infos of Object.values(os.networkInterfaces()))
           for (const i of infos ?? []) if (i && !i.internal) list.push(i.address);
         const hn = os.hostname().toLowerCase();
@@ -173,6 +179,9 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     authenticate(opts.db, req);
   });
 
+  // Solo: multi-user/provisioning route families answer 404 (see soloGuard.ts).
+  if (edition === 'solo') registerSoloGuard(app);
+
   // Security headers on everything; CSP on the SPA document only
   // (/s/* and /embed/* set their own nonce-based CSP).
   const SPA_CSP =
@@ -200,7 +209,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   });
 
   // Public auth/setup + share/embed routes (no auth required)
-  authRoutes(app);
+  authRoutes(app, edition);
   capturePublicRoutes(app);
   registerPublicRoutes(app, opts.db);
   registerInviteRoutes(app, opts.db);
@@ -254,6 +263,10 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
       // validate everything before writing anything — a bad key must not
       // leave earlier keys half-applied
       for (const [k, val] of entries) {
+        // Solo has no team mode, SSO or SCIM — those keys are meaningless there.
+        if (edition === 'solo' && /^(team\.|sso\.|scim\.)/.test(k)) {
+          return reply.code(400).send({ error: `Unknown or protected setting: ${k}` });
+        }
         if (!SETTINGS_WRITABLE.has(k)) {
           return reply.code(400).send({ error: `Unknown or protected setting: ${k}` });
         }

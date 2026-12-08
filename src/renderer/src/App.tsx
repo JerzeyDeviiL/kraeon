@@ -2,7 +2,7 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthCtx, useAuth, useAuthProvider } from './api/hooks';
 import { Rail } from './components/Rail';
 import { PiiScanner } from './components/PiiScanner';
-import { SetupPage } from './pages/Setup';
+import { SetupPage, SetPasswordPage } from './pages/Setup';
 import { LoginPage } from './pages/Login';
 import { GuidesPage } from './pages/Guides';
 import { EditorPage } from './pages/Editor';
@@ -31,7 +31,8 @@ function Protected({ children }: { children: ReactNode }) {
 }
 
 function Router() {
-  const { loading, needsSetup, user } = useAuth();
+  const { loading, needsSetup, needsPassword, edition, user } = useAuth();
+  const solo = edition === 'solo';
   if (loading || needsSetup === null) {
     return (
       <div className="auth-page">
@@ -44,9 +45,26 @@ function Router() {
     );
   }
   if (needsSetup) return <SetupPage />;
+  if (needsPassword) return <SetPasswordPage />;
+  // Solo has no sign-in; if the IPC session could not be minted (e.g. the
+  // profile was deleted and the app needs a restart) show a plain error
+  // instead of bouncing between /login and /guides forever.
+  if (solo && !user) {
+    return (
+      <div className="auth-page">
+        <div className="panel auth-card">
+          <div className="brand">Kraeon</div>
+          <div className="sub">Could not start the local session. Restart Kraeon to continue.</div>
+        </div>
+      </div>
+    );
+  }
   return (
     <Routes>
-      <Route path="/login" element={user ? <Navigate to="/guides" replace /> : <LoginPage />} />
+      <Route
+        path="/login"
+        element={solo || user ? <Navigate to="/guides" replace /> : <LoginPage />}
+      />
       <Route
         path="/guides"
         element={
@@ -74,9 +92,13 @@ function Router() {
       <Route
         path="/workspaces"
         element={
-          <Protected>
-            <WorkspacesPage />
-          </Protected>
+          solo ? (
+            <Navigate to="/guides" replace />
+          ) : (
+            <Protected>
+              <WorkspacesPage />
+            </Protected>
+          )
         }
       />
       <Route
@@ -98,26 +120,41 @@ function Router() {
       <Route
         path="/analytics"
         element={
-          <Protected>
-            <AnalyticsPage />
-          </Protected>
+          solo ? (
+            <Navigate to="/guides" replace />
+          ) : (
+            <Protected>
+              <AnalyticsPage />
+            </Protected>
+          )
         }
       />
-      <Route path="/invite/:token" element={<InviteAcceptPage />} />
+      <Route
+        path="/invite/:token"
+        element={solo ? <Navigate to="/guides" replace /> : <InviteAcceptPage />}
+      />
       <Route
         path="/org"
         element={
-          <Protected>
-            <OrgAdminPage />
-          </Protected>
+          solo ? (
+            <Navigate to="/guides" replace />
+          ) : (
+            <Protected>
+              <OrgAdminPage />
+            </Protected>
+          )
         }
       />
       <Route
         path="/audit"
         element={
-          <Protected>
-            <AuditLogPage />
-          </Protected>
+          solo ? (
+            <Navigate to="/guides" replace />
+          ) : (
+            <Protected>
+              <AuditLogPage />
+            </Protected>
+          )
         }
       />
       <Route
