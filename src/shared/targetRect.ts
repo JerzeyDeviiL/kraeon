@@ -10,8 +10,10 @@ export interface ViewportRect {
 }
 
 /**
- * Fallback target box when the real element rect is unavailable: a typical
- * button-sized box centered on the click, clamped inside the viewport.
+ * Fallback target box when the real element rect is unavailable: a small
+ * icon-sized square centered on the click, clamped inside the viewport. It
+ * marks the click spot only — a wider box (it used to be 120x44) spans the
+ * neighbouring toolbar icons and reads as "these were all clicked".
  */
 export function fallbackTargetRect(
   clickX: number,
@@ -19,8 +21,8 @@ export function fallbackTargetRect(
   vw: number,
   vh: number,
 ): ViewportRect {
-  const w = Math.min(120, vw);
-  const h = Math.min(44, vh);
+  const w = Math.min(48, vw);
+  const h = Math.min(48, vh);
   return {
     x: clamp(clickX - w / 2, 0, vw - w),
     y: clamp(clickY - h / 2, 0, vh - h),

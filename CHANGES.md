@@ -1,5 +1,10 @@
 # Changes
 
+## 2026-12-08 15:50 - Devin
+- Files: src/main/capture/uiTarget.ts, src/shared/targetRect.ts, tests/clickHighlight.test.ts, release/*.exe (both rebuilt, not tracked)
+- What: Caption buttons (minimize/maximize/close) in apps that draw their own title bar (Electron/VS Code-style, e.g. Devin) were outlined as one group: accessibility only exposes a placeholder box behind all three. The helper now asks the window itself (WM_NCHITTEST) which button is under the click and measures its extent, so each button gets its own outline and name. The no-information fallback box shrank from 120x44 to a 48px square so it no longer spans neighbouring icons.
+- Why: user reported the minimize outline covering all three buttons in one app but not in File Explorer.
+
 ## 2026-12-08 11:40 - Devin
 - Files: src/main/server/soloGuard.ts, tests/edition.test.ts, release/*.exe (both rebuilt, not tracked)
 - What: Review fix for the Solo guard: it matched the raw URL, so a percent-encoded path (`/api/%61nalytics`) reached blocked handlers. It now matches the route the server resolved. Regression test added. Rebuilt both installers.

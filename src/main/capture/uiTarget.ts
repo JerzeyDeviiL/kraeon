@@ -156,6 +156,65 @@ function MsaaTarget($x, $y) {
 }
 # element names are not always ASCII; the default console code page mangles them
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+# Window caption buttons (minimize / maximize / close). Apps that draw their
+# own title bar (VS Code-style and other Electron apps) do not expose these
+# buttons to accessibility APIs; the page only has one placeholder box behind
+# all three, so the outline covered the whole group. Windows itself always
+# knows which button is under a point (WM_NCHITTEST, the same question it
+# asks for snap layouts), so ask the window and measure how far that answer
+# extends. Returns "x y w h code" or null.
+$captionOk = $true
+try {
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class KraeonCaption {
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr w, IntPtr l, uint flags, uint timeoutMs, out IntPtr result);
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+  const int MaxReach = 200; // px searched each way from the click
+  static int Hit(IntPtr hwnd, int x, int y) {
+    IntPtr res;
+    IntPtr pos = (IntPtr)((y << 16) | (x & 0xFFFF));
+    // 0x84 = WM_NCHITTEST, 2 = SMTO_ABORTIFHUNG: never wait on a frozen app
+    if (SendMessageTimeout(hwnd, 0x84, IntPtr.Zero, pos, 2, 50, out res) == IntPtr.Zero) return 0;
+    return (int)res.ToInt64();
+  }
+  public static string At(IntPtr child, int x, int y) {
+    try {
+      // coordinates here are physical pixels (-4 = per-monitor DPI aware v2)
+      try { SetThreadDpiAwarenessContext((IntPtr)(-4)); } catch { }
+      IntPtr hwnd = GetAncestor(child, 2); // 2 = GA_ROOT: the top-level window
+      if (hwnd == IntPtr.Zero) return null;
+      int code = Hit(hwnd, x, y);
+      if (code != 8 && code != 9 && code != 20) return null; // min, max, close
+      int l = x, r = x, t = y, b = y;
+      while (x - l < MaxReach && Hit(hwnd, l - 1, y) == code) l--;
+      while (r - x < MaxReach && Hit(hwnd, r + 1, y) == code) r++;
+      while (y - t < MaxReach && Hit(hwnd, x, t - 1) == code) t--;
+      while (b - y < MaxReach && Hit(hwnd, x, b + 1) == code) b++;
+      return l + " " + t + " " + (r - l + 1) + " " + (b - t + 1) + " " + code;
+    } catch { return null; }
+  }
+}
+'@
+} catch { $captionOk = $false }
+$captionNames = @{ '8' = 'Minimize'; '9' = 'Maximize'; '20' = 'Close' }
+function CaptionTarget($el, $x, $y) {
+  if (-not $captionOk) { return $null }
+  # the window that owns the hit element (web content has no handle of its own)
+  $h = 0; $cur = $el
+  for ($i = 0; $i -lt 40 -and $null -ne $cur; $i++) {
+    $h = $cur.Current.NativeWindowHandle
+    if ($h -ne 0) { break }
+    $cur = $walker.GetParent($cur)
+  }
+  if ($h -eq 0) { return $null }
+  $s = [KraeonCaption]::At([IntPtr]$h, $x, $y)
+  if ([string]::IsNullOrEmpty($s)) { return $null }
+  $f = $s.Split(' ')
+  return @{ x = [int]$f[0]; y = [int]$f[1]; w = [int]$f[2]; h = [int]$f[3]; type = 'Button'; name = $captionNames[$f[4]] }
+}
 # Same rule for UI Automation results: an outline must never reach into a
 # neighbouring control. Trims rect $o (x/y/w/h) on the side of every sibling
 # of $el that overlaps it without containing the click.
@@ -199,7 +258,9 @@ while ($true) {
     $el = $auto::FromPoint($pt)
     if ($null -ne $el) { $el = Drill $el $pt }
     $m = $null
-    if (IsContainer $el) { $m = MsaaTarget $x $y }
+    # no real control found: it may be a caption button the app drew itself
+    if (($null -ne $el) -and -not ($interactive -contains (ShortType $el.Current.ControlType))) { $m = CaptionTarget $el $x $y }
+    if (($null -eq $m) -and (IsContainer $el)) { $m = MsaaTarget $x $y }
     if ($null -ne $m) {
       $res = ConvertTo-Json -InputObject $m -Compress
     } elseif ($null -ne $el) {

@@ -64,9 +64,9 @@ describe('highlightBadge', () => {
 });
 
 describe('targetRect helpers', () => {
-  it('fallback box is 120x44 centered on the click', () => {
+  it('fallback box is a 48px square centered on the click', () => {
     const r = fallbackTargetRect(960, 540, 1920, 1080);
-    expect(r).toEqual({ x: 900, y: 518, w: 120, h: 44 });
+    expect(r).toEqual({ x: 936, y: 516, w: 48, h: 48 });
   });
   it('fallback clamps at screen edges', () => {
     expect(fallbackTargetRect(2, 3, 1920, 1080)).toMatchObject({ x: 0, y: 0 });
