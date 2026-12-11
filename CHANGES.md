@@ -1,5 +1,10 @@
 # Changes
 
+## 2026-12-11 14:34 - Claude Code
+- Files: package.json, scripts/dist-solo.mjs, AGENTS.md, release/Kraeon Team Setup 0.1.0.exe (renamed from Kraeon Setup 0.1.0.exe, not tracked)
+- What: Team installer is now named `Kraeon Team Setup <ver>.exe` (`nsis.artifactName`); the Solo script overrides that same key so it keeps its own name. Both names checked with test builds. Published public GitHub release v0.1.0 with both installers.
+- Why: user asked for the release and the Team naming.
+
 ## 2026-12-08 15:50 - Devin
 - Files: src/main/capture/uiTarget.ts, src/shared/targetRect.ts, tests/clickHighlight.test.ts, release/*.exe (both rebuilt, not tracked)
 - What: Caption buttons (minimize/maximize/close) in apps that draw their own title bar (Electron/VS Code-style, e.g. Devin) were outlined as one group: accessibility only exposes a placeholder box behind all three. The helper now asks the window itself (WM_NCHITTEST) which button is under the click and measures its extent, so each button gets its own outline and name. The no-information fallback box shrank from 120x44 to a 48px square so it no longer spans neighbouring icons.

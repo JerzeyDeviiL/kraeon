@@ -31,7 +31,7 @@ Local accounts (scrypt via node:crypto), session tokens (Bearer header for API, 
 - `npm run build` - typecheck + build
 - `npm run typecheck`, `npm run lint`, `npm test` (vitest, tests/ use fastify.inject against createServer)
 - `npm run build:extension` - Chrome MV3 extension bundled with esbuild -> `extension/dist`
-- `npm run dist:win` - electron-builder NSIS installer -> `release/Kraeon Setup <ver>.exe` (Team edition; unsigned; SmartScreen will warn).
+- `npm run dist:win` - electron-builder NSIS installer -> `release/Kraeon Team Setup <ver>.exe` (Team edition; unsigned; SmartScreen will warn).
 - `npm run dist:win:solo` - same build with `KRAEON_EDITION=solo` -> `release/Kraeon Solo Setup <ver>.exe`. `KRAEON_EDITION=solo npm run dev` also works.
 
 ## Editions
@@ -40,7 +40,7 @@ Two installers ship from the same code: **Team** (default; sign-in, workspaces, 
 
 ## Packaging / test hooks
 - `--kraeon-user-data=<dir>` or env `KRAEON_USER_DATA` overrides the Electron userData dir (use for installed smoke tests; never touch the real profile).
-- Silent install: `"Kraeon Setup 0.1.0.exe" /S /D=<dir>` (run via PowerShell; Git Bash mangles /D paths). Silent uninstall: `Uninstall Kraeon.exe /S` in the install dir.
+- Silent install: `"Kraeon Team Setup 0.1.0.exe" /S /D=<dir>` (run via PowerShell; Git Bash mangles /D paths). Silent uninstall: `Uninstall Kraeon.exe /S` in the install dir.
 - Packaged extension is at `resources/extension`; Capture page offers "Open extension folder" (Electron) and `/api/extension.zip` download.
 - License is AGPL-3.0-or-later, copyright Wolfloop Technology (LICENSE, TRADEMARKS.md, THIRD_PARTY_NOTICES.txt at repo root; `npm run notices` regenerates notices).
 (Keep this list accurate as scripts are added.)

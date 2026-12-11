@@ -131,6 +131,7 @@
       "icon": "build/icon.ico"
     },
     "nsis": {
+      "artifactName": "Kraeon Team Setup ${version}.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,

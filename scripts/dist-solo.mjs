@@ -17,8 +17,8 @@ const { version } = JSON.parse(readFileSync(new URL('../package.json', import.me
 // ${version}/${ext} are electron-builder macros — keep them literal for the
 // shell (single quotes on POSIX, double quotes on cmd.exe).
 const artifactArg = isWin
-  ? '-c.artifactName="Kraeon Solo Setup ${version}.${ext}"'
-  : "-c.artifactName='Kraeon Solo Setup ${version}.${ext}'";
+  ? '-c.nsis.artifactName="Kraeon Solo Setup ${version}.${ext}"'
+  : "-c.nsis.artifactName='Kraeon Solo Setup ${version}.${ext}'";
 
 run('npm run notices');
 run('npm run build'); // typecheck + electron-vite build (picks up KRAEON_EDITION)
