@@ -1,10 +1,9 @@
-import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
+import { defineConfig } from 'electron-vite';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
     define: {
       // Baked at build time: 'solo' only when KRAEON_EDITION=solo.
       __KRAEON_EDITION__: JSON.stringify(
@@ -17,7 +16,6 @@ export default defineConfig({
     },
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
     build: {
       outDir: resolve(__dirname, 'out/preload'),
       rollupOptions: { input: resolve(__dirname, 'src/preload/index.ts') },

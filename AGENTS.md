@@ -27,6 +27,7 @@ users, sessions, org (single row per install), workspaces, workspace_members(rol
 Local accounts (scrypt via node:crypto), session tokens (Bearer header for API, httpOnly cookie for server-rendered pages). First run = create owner account + default workspace. Org roles: owner|admin|member.
 
 ## Commands
+- Fresh clone: after `npm install`, run `node node_modules/electron/install.js` once (Electron 45+ no longer downloads its binary in postinstall).
 - `npm run dev` - run app in dev (scripts/dev.mjs strips ELECTRON_RUN_AS_NODE before spawning electron-vite; if that env var is set globally, unset it before launching any Electron binary directly too — the exe runs as plain Node and prints `bad option:`)
 - `npm run build` - typecheck + build
 - `npm run typecheck`, `npm run lint`, `npm test` (vitest, tests/ use fastify.inject against createServer)

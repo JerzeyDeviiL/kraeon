@@ -1,4 +1,4 @@
-import { BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, screen, session } from 'electron';
+import { BrowserWindow, ClipboardItem, clipboard, desktopCapturer, dialog, globalShortcut, screen, session } from 'electron';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { ipcHandle, ipcOn, registerAuxSender } from './ipcGuard.js';
@@ -291,9 +291,9 @@ export function registerVideoIpc(_db: DB, getWindow: () => BrowserWindow | null)
     },
   );
 
-  ipcHandle('clipboard:write', (_e, html: string, text: string) => {
-    clipboard.write({ html, text });
-  });
+  ipcHandle('clipboard:write', (_e, html: string, text: string) =>
+    clipboard.write([new ClipboardItem({ 'text/html': html, 'text/plain': text })]),
+  );
 
   // settings readable over IPC must never include secrets
   ipcHandle('export:setting', (_e, key: string) =>
