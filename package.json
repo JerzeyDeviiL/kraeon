@@ -77,6 +77,21 @@
     "tar": "^8.1.2",
     "@electron/rebuild": {
       "node-gyp": "^13.2.0"
+    },
+    "@electron/asar": "^4.3.4",
+    "app-builder-lib": {
+      "minimatch": "^11.0.12",
+      "dir-compare": {
+        "minimatch": "^3.1.5"
+      },
+      "filelist": {
+        "minimatch": "^5.1.9"
+      }
+    },
+    "temp": {
+      "rimraf": {
+        "glob": "^14.0.7"
+      }
     }
   },
   "allowScripts": {
